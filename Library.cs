@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Orbit
@@ -25,6 +26,8 @@ namespace Orbit
         SessionItem reply;
         string pending;
         bool editing, loadedText;
+        readonly List<int> matches=new List<int>();
+        int currentMatch;
         TextBox Box(string id) { return UI<TextBox>(id); }
         bool Dirty { get { return editing && (draft.Title!=Box("TextTitle").Text || draft.Text!=Box("TextContent").Text); } }
 
@@ -46,14 +49,138 @@ namespace Orbit
                 else RefreshNextReply();
             };
             Btn("ReplyBack").Click+=delegate { CloseReply(); };
-            Btn("ReplyCopy").Click+=delegate { CopyText(Box("ReplyText").Text); };
+            var body=Box("ReplyText");
+            body.SelectionChanged+=delegate { SelectionActions(); DrawMatch(); };
+            body.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((sender,e)=>{
+                double distance=e.ExtentHeight-e.ViewportHeight;
+                UI<Border>("ReadProgress").RenderTransform=new ScaleTransform(distance<=0 ? 0 : Math.Min(1,e.VerticalOffset/distance),1);
+                DrawMatch();
+            }));
+            Btn("ReplyFind").Click+=delegate { StartFind(); };
+            Btn("EndFind").Click+=delegate { EndFind(); body.Focus(); };
+            Btn("FindBefore").Click+=delegate { ShowMatch(-1); Box("ReplyQuery").Focus(); };
+            Btn("FindAfter").Click+=delegate { ShowMatch(1); Box("ReplyQuery").Focus(); };
+            Box("ReplyQuery").TextChanged+=delegate { FindInReply(); };
+            Btn("ReplySize").Click+=delegate {
+                bool large=body.FontSize<17;
+                int start=body.GetCharacterIndexFromPoint(new Point(6,4),true);
+                body.FontSize=large ? 18 : 14;
+                TextBlock.SetLineHeight(body,large ? 31 : 24);
+                Txt("SizeLabel").Text=large ? "标准" : "大字";
+                AutomationProperties.SetName(Btn("ReplySize"),large ? "恢复标准字号" : "切换大字阅读");
+                body.UpdateLayout();
+                if (start>=0) {
+                    var anchor=body.GetRectFromCharacterIndex(start);
+                    if (!anchor.IsEmpty) body.ScrollToVerticalOffset(body.VerticalOffset+anchor.Top);
+                }
+            };
+            Btn("ReplyCopy").Click+=delegate { CopyText(body.SelectionLength>0 ? body.SelectedText : body.Text); };
             Btn("ReplySave").Click+=delegate {
-                string content=Box("ReplyText").Text;
-                if (content.Length>16000) { Notify("回复超过 16000 字，请选取需要的部分复制"); return; }
+                string content=body.SelectionLength>0 ? body.SelectedText : body.Text;
+                if (content.Length>16000) { Notify("常用语最多 16000 个字符，请缩小选区"); return; }
                 string title=Txt("ReplyName").Text;
                 if (title.Length>48) title=title.Substring(0,Char.IsHighSurrogate(title[47]) ? 47 : 48);
                 EditText(new Snippet {Title=title,Text=content});
             };
+        }
+        void SelectionActions()
+        {
+            if (reply==null || !Btn("ReplyCopy").IsVisible) return;
+            var body=Box("ReplyText");
+            bool selected=body.SelectionLength>0;
+            int length=selected ? body.SelectionLength : body.Text.Length;
+            Txt("ReadInfo").Text=length>16000 ? (selected ? "最多摘录 16000 个字符" : "选取片段可存为常用语") : (selected ? "已选 " : "共 ")+length+" 个字符";
+            Btn("ReplyCopy").Content=selected ? "复制所选" : "复制全文";
+            Btn("ReplySave").Content=selected ? "摘录选段" : "存为常用语";
+            bool miss=!selected && Box("ReplyQuery").Text.Length>0 && matches.Count==0;
+            Btn("ReplyCopy").IsEnabled=Btn("ReplySave").IsEnabled=!miss;
+            Btn("ReplySave").Visibility=ShowIf(length<=16000);
+        }
+        void StartFind()
+        {
+            var body=Box("ReplyText");
+            var input=Box("ReplyQuery");
+            UI<Border>("ReadBar").Visibility=Visibility.Collapsed;
+            UI<Border>("FindBar").Visibility=Visibility.Visible;
+            if (body.SelectionLength>0 && body.SelectionLength<=input.MaxLength && body.SelectedText.IndexOfAny(new[]{'\r','\n'})<0)
+                input.Text=body.SelectedText;
+            input.Focus(); input.SelectAll();
+        }
+        void EndFind()
+        {
+            Box("ReplyQuery").Clear();
+            UI<Border>("FindBar").Visibility=Visibility.Collapsed;
+            UI<Border>("ReadBar").Visibility=Visibility.Visible;
+        }
+        bool ReaderKey(Key key,ModifierKeys modifiers)
+        {
+            if (!UI<Grid>("ReadTools").IsVisible) return false;
+            bool finding=UI<Border>("FindBar").IsVisible;
+            if (key==Key.F && modifiers==ModifierKeys.Control) { StartFind(); return true; }
+            if (key==Key.Escape && finding) { EndFind(); Box("ReplyText").Focus(); return true; }
+            if (modifiers!=ModifierKeys.None && modifiers!=ModifierKeys.Shift) return false;
+            if (key!=Key.F3 && !(key==Key.Enter && Box("ReplyQuery").IsKeyboardFocused)) return false;
+            if (finding) ShowMatch(modifiers==ModifierKeys.Shift ? -1 : 1);
+            else StartFind();
+            return true;
+        }
+        void FindInReply()
+        {
+            var body=Box("ReplyText");
+            string term=Box("ReplyQuery").Text, text=body.Text;
+            matches.Clear();
+            currentMatch=0;
+            if (term.Length>0)
+                for (int pos=0;(pos=text.IndexOf(term,pos,StringComparison.OrdinalIgnoreCase))>=0;pos+=term.Length)
+                    matches.Add(pos);
+            Txt("FindHint").Visibility=ShowIf(term.Length==0);
+            Btn("FindBefore").IsEnabled=Btn("FindAfter").IsEnabled=matches.Count>1;
+            if (matches.Count>0) ShowMatch(0);
+            else {
+                body.SelectionLength=0;
+                SelectionActions();
+                DrawMatch();
+                Txt("FindCount").Text=term.Length==0 ? "" : "无匹配";
+            }
+        }
+        void ShowMatch(int delta)
+        {
+            if (matches.Count==0) return;
+            currentMatch=(currentMatch+delta+matches.Count)%matches.Count;
+            var body=Box("ReplyText");
+            int pos=matches[currentMatch];
+            body.Select(pos,Box("ReplyQuery").Text.Length);
+            // WPF line numbers use font metrics, not the custom line height of the reader.
+            var rect=body.GetRectFromCharacterIndex(pos);
+            var last=body.GetRectFromCharacterIndex(pos+body.SelectionLength-1,true);
+            if (!rect.IsEmpty && (rect.Top<0 || last.Bottom>body.ViewportHeight))
+                body.ScrollToVerticalOffset(body.VerticalOffset+rect.Top-body.ViewportHeight*.25);
+            DrawMatch();
+            Txt("FindCount").Text=(currentMatch+1)+" / "+matches.Count;
+        }
+        void DrawMatch()
+        {
+            var mark=UI<System.Windows.Shapes.Path>("FindMark");
+            mark.Data=null;
+            if (matches.Count==0) return;
+            var body=Box("ReplyText");
+            int start=matches[currentMatch], end=start+Box("ReplyQuery").Text.Length;
+            if (body.SelectionStart!=start || body.SelectionLength!=end-start) return;
+            // The search box keeps keyboard focus. Draw the hit underneath the unmodified text.
+            var ranges=new GeometryGroup();
+            var row=Rect.Empty;
+            for (int i=start;i<=end;i++) {
+                var cell=i==end ? Rect.Empty : body.GetRectFromCharacterIndex(i);
+                if (!row.IsEmpty && (cell.IsEmpty || cell.Top!=row.Top)) {
+                    row.Inflate(1,0);
+                    ranges.Children.Add(new RectangleGeometry(row,3,3));
+                    row=Rect.Empty;
+                }
+                if (cell.IsEmpty) continue;
+                cell.Union(body.GetRectFromCharacterIndex(i,true));
+                row.Union(cell);
+            }
+            mark.Data=ranges;
         }
         void LoadText()
         {
@@ -173,6 +300,7 @@ namespace Orbit
         }
         async void PreviewReply(SessionItem item,string title)
         {
+            EndFind();
             reply=item;
             UI<Grid>("SessionPanel").Visibility=Visibility.Collapsed;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Visible;
@@ -180,15 +308,17 @@ namespace Orbit
             Txt("ReplyName").ToolTip=title;
             Txt("ReplyStamp").Text="Codex   ·   "+item.Completed.Value.ToString("M 月 d 日  HH:mm")+" 完成";
             var box=Box("ReplyText");
-            box.Text="正在读取本轮结果…";
+            UI<Grid>("ReadTools").Visibility=Visibility.Collapsed;
             Btn("ReplyNext").Visibility=Btn("ReplySave").Visibility=Btn("ReplyCopy").Visibility=Visibility.Collapsed;
+            box.Text="正在读取本轮结果…";
             try {
                 string text=await Task.Run(()=>ResultReader.Read(item));
                 if (reply!=item || closing) return;
                 box.Text=text;
                 box.ScrollToHome();
-                Btn("ReplySave").Visibility=ShowIf(text.Length<=16000);
+                UI<Grid>("ReadTools").Visibility=Visibility.Visible;
                 Btn("ReplyCopy").Visibility=Visibility.Visible;
+                SelectionActions();
                 Acknowledge(new[]{item}); UpdateInbox(false);
             } catch (InvalidOperationException ex) {
                 if (reply==item && !closing) box.Text=ex.Message;
@@ -198,8 +328,12 @@ namespace Orbit
         {
             if (reply==null) return;
             reply=null;
+            EndFind();
+            UI<Grid>("ReadTools").Visibility=Visibility.Collapsed;
+            Txt("ReadInfo").Text="";
             Box("ReplyText").Clear();
             Txt("ReplyName").Text="";
+            Txt("ReplyStamp").Text="";
             Txt("ReplyName").ToolTip=null;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Collapsed;
             if (page==3) { UI<Grid>("SessionPanel").Visibility=Visibility.Visible; RenderSessions(); }

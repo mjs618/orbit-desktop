@@ -33,6 +33,94 @@ partial class Probe
         await Wait(()=>Get<TextBlock>("SmallCount").Text.Length>0,"native panel ready");
         await Click("Pin");
     }
+    static async Task Reading()
+    {
+        var dir=Environment.GetEnvironmentVariable("CODEX_HOME");
+        var id=Record(dir,"周末观星活动计划",DateTimeOffset.Now.AddSeconds(-10),"task_complete");
+        var file=Directory.GetFiles(dir,"rollout-*"+id+".jsonl",SearchOption.AllDirectories).Single();
+        string first="周六  ·  山顶观景台\\n\\n18:30   在游客中心集合，清点装备。\\n19:00   沿步道前往观景台。\\n19:40   辨认北斗七星，寻找北极星。\\n20:30   尝试拍摄星轨。\\n\\n出发前确认天气和场地开放时间。\\n\\n";
+        string excerpt="🔭 备用方案\r\n把活动改到室内展厅。";
+        var sample=first+String.Concat(Enumerable.Repeat("行程记录 · 核对各小组到场时间。\\n",1020))+
+            "附录 [Sky] · 第三处观景台\\r\\n"+excerpt.Replace("\r\n","\\r\\n");
+        File.WriteAllText(file,File.ReadAllText(file).Replace("这是独立样本的回复。\\n可从收藏或历史会话中重新查看。",sample));
+        var bar=Bar();
+        try {
+            await OpenFixture(dir);
+            await Click("Activity");
+            await Wait(()=>Rows("SessionRows").Length==1,"reading sample loaded");
+            await Click(FindChild(Rows("SessionRows")[0],"预览"));
+            await Wait(()=>Get<Button>("ReplyCopy").IsVisible,"long preview");
+            var body=Get<TextBox>("ReplyText");
+            var input=Get<TextBox>("ReplyQuery");
+            var count=Get<TextBlock>("FindCount");
+            Check(body.Text.Length>16000 && !Get<Button>("ReplySave").IsVisible,"long reply requires an excerpt to save");
+            await Click("ReplySize");
+            Check(body.FontSize==18 && TextBlock.GetLineHeight(body)==31,"large type and spacing");
+            await Click("ReplyFind");
+            Check(input.IsKeyboardFocused,"find focuses input");
+            input.Text="观景台";
+            await Wait(()=>count.Text=="1 / 3" && body.SelectedText=="观景台","first match visible");
+            await Click("FindAfter");
+            Check(count.Text=="2 / 3" && body.SelectionStart==body.Text.IndexOf("观景台。",StringComparison.Ordinal),"next match");
+            var mark=Get<System.Windows.Shapes.Path>("FindMark");
+            var glyph=body.GetRectFromCharacterIndex(body.SelectionStart);
+            Check(!mark.Data.Bounds.IsEmpty && mark.Data.Bounds.Contains(glyph.Location) && mark.Data.Bounds.Width>45,"highlight covers visible match while typing");
+            Snap("reading");
+            Check((bool)Call("ReaderKey",Key.Enter,ModifierKeys.Shift) && count.Text=="1 / 3","shift enter goes back");
+            Check((bool)Call("ReaderKey",Key.F3,ModifierKeys.None) && count.Text=="2 / 3","F3 advances");
+            await Click("FindAfter");
+            await Wait(()=>body.VerticalOffset>0 && body.GetRectFromCharacterIndex(body.SelectionStart).Top>=0 &&
+                body.GetRectFromCharacterIndex(body.SelectionStart).Bottom<=body.ActualHeight,"offscreen match revealed");
+            Check(Get<System.Windows.Shapes.Path>("FindMark").Data.Bounds.Width>30,"highlight has visible width");
+            Check(body.SelectedText=="观景台" && Get<Border>("ReadProgress").RenderTransform.Value.M11>.9,"reading progress follows viewport");
+            await Click("FindAfter");
+            Check(count.Text=="1 / 3","wrap at end");
+            await Click("FindBefore");
+            Check(count.Text=="3 / 3","wrap at start");
+            input.Text="[sky]";
+            Check(body.SelectedText=="[Sky]" && count.Text=="1 / 1","literal and case insensitive");
+            input.Text="无此内容";
+            Check(body.SelectionLength==0 && !Get<Button>("FindAfter").IsEnabled && !Get<Button>("ReplyCopy").IsEnabled && count.Text=="无匹配","a miss cannot silently copy the entire reply");
+            Check((bool)Call("ReaderKey",Key.Escape,ModifierKeys.None) && !input.IsVisible && input.Text=="" && body.IsVisible,"escape closes find only");
+            Check(Get<Button>("ReplyCopy").IsEnabled,"normal copy restored on exit");
+            body.ScrollToVerticalOffset(body.ExtentHeight*.5);
+            await Task.Delay(130);
+            int anchor=body.GetCharacterIndexFromPoint(new Point(6,4),true);
+            await Click("ReplySize");
+            var after=body.GetRectFromCharacterIndex(anchor);
+            Check(anchor>0 && after.Top>=-24 && after.Top<=24,"type size preserves reading position");
+            await Click("ReplySize");
+            body.ScrollToEnd();
+            await Task.Delay(120);
+            int offset=body.Text.IndexOf("备用方案",StringComparison.Ordinal);
+            body.Select(offset,4);
+            Check((bool)Call("ReaderKey",Key.F,ModifierKeys.Control) && input.Text=="备用方案" && body.SelectedText==input.Text,"find selected text");
+            await Click("EndFind");
+            body.Select(body.Text.IndexOf("🔭",StringComparison.Ordinal),excerpt.Length);
+            Check(Get<Button>("ReplyCopy").Content.ToString()=="复制所选" && Get<Button>("ReplySave").IsVisible,"selection changes action scope");
+            await Click("ReplyCopy");
+            Check(clipboard.GetText()==excerpt,"only chosen emoji and multiline excerpt copied");
+            await Click("ReplySave");
+            Check(Get<TextBox>("TextContent").Text==excerpt && !File.Exists(Path.Combine(dir,"snippets.dat")),"excerpt opens unsaved draft");
+            await Click("Discard");
+            await Click("Activity");
+            await Click(FindChild(Rows("SessionRows")[0],"预览"));
+            await Wait(()=>Get<Button>("ReplyCopy").IsVisible,"reopen long reply");
+            Check(body.SelectionLength==0 && body.FontSize==18 && body.VerticalOffset==0,"reopen at top with session type size");
+            await Click("ReplySize");
+            Check(body.FontSize==14,"standard size restored");
+            await Click("ReplyFind"); input.Text="时间";
+            Record(dir,"第二个任务",DateTimeOffset.Now,"task_complete");
+            await Wait(()=>Get<Button>("ReplyNext").IsVisible,"unread arrives while finding");
+            Check(input.Text=="时间" && body.SelectedText=="时间","live updates preserve query");
+            await Click("ReplyNext");
+            await Wait(()=>body.Text.Contains("独立样本"),"switch to next reply");
+            Check(input.Text=="" && !input.IsVisible && !input.CanUndo && body.SelectionLength==0 && count.Text=="","next reply drops previous query and highlights");
+            await Click("ReplyFind");input.Text="独立";await Click("Fold");
+            Check(input.Text=="" && !input.CanUndo && body.Text=="" && Get<TextBlock>("ReplyName").Text=="","fold clears search and preview");
+            Check(Bar()==bar,"reading taskbar unchanged");
+        } finally { if(w!=null) w.Close(); }
+    }
     static async Task Daily()
     {
         var dir=Path.GetFullPath("daily-"+Guid.NewGuid().ToString("N"));

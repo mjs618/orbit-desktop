@@ -24,6 +24,8 @@ Set-Location -LiteralPath $PSScriptRoot
 Invoke-OrbitCheck WindowTest WindowList.cs,win-test\Test.cs,win-test\ReadBench.cs
 .\Probe.exe daily
 if ($LASTEXITCODE) {throw 'daily workflow failed'}
+.\Probe.exe reading
+if ($LASTEXITCODE) {throw 'reply reading failed'}
 .\Probe.exe continuity
 if ($LASTEXITCODE) {throw 'continuity failed'}
 .\Probe.exe background

@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.8.0.0")]
+[assembly: AssemblyVersion("0.8.1.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -121,7 +121,7 @@ namespace Orbit
             AddAction("隐藏到托盘", delegate { StopFollowing(); StopWatching(); Fold(); Hide(); });
             menu.Items.Add(new Separator());
             AddAction("退出 Orbit", Close);
-            MouseRightButtonUp += (s,e) => { if (!(e.OriginalSource is TextBox) && !query.IsMouseOver && !Box("TextContent").IsMouseOver && !Box("TextTitle").IsMouseOver && !Box("ReplyText").IsMouseOver && !Box("SessionQuery").IsMouseOver) Popup(null); };
+            MouseRightButtonUp += (s,e) => { if (!(e.OriginalSource is TextBox) && !query.IsMouseOver && !Box("TextContent").IsMouseOver && !Box("TextTitle").IsMouseOver && !Box("ReplyText").IsMouseOver && !Box("ReplyQuery").IsMouseOver && !Box("SessionQuery").IsMouseOver) Popup(null); };
             AttachDrag(UI<Grid>("Header"));
             AttachDrag(UI<Grid>("Compact"));
             Btn("Clear").Click += delegate { query.Clear(); query.Focus(); };
@@ -132,6 +132,9 @@ namespace Orbit
                 e.Handled=true;
             };
             PreviewKeyDown += (s,e) => {
+                if (reply!=null && !menu.IsOpen && !dialog && ReaderKey(e.Key,Keyboard.Modifiers)) {
+                    e.Handled=true; return;
+                }
                 if (!compact && page==4 && editing && e.Key==Key.S && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
                     Commit(false); e.Handled=true;
                 }
