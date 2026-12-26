@@ -1,0 +1,670 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+using ShapePath = System.Windows.Shapes.Path;
+
+[assembly: AssemblyTitle("Orbit 桌面助手")]
+[assembly: AssemblyVersion("0.6.0.0")]
+namespace Orbit
+{
+    sealed partial class Assistant : Window
+    {
+        [STAThread]
+        public static void Main()
+        {
+            bool first;
+            using (var wake = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\OrbitDesktop-78ddef37",out first))
+            {
+                if (!first) { wake.Set(); return; }
+                var app = new Application();
+                var orbit = new Assistant();
+                orbit.UsePosition(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"OrbitDesktop","position.txt"));
+                var watch = ThreadPool.RegisterWaitForSingleObject(wake, delegate {
+                    orbit.Dispatcher.BeginInvoke((Action)orbit.Open);
+                }, null, -1, false);
+                app.Run(orbit);
+                watch.Unregister(null);
+            }
+        }
+
+        readonly Grid root;
+        readonly Button[] tabs;
+        readonly TextBox query;
+        readonly Forms.NotifyIcon tray;
+        readonly Forms.ToolStripMenuItem laterItem=new Forms.ToolStripMenuItem("稍后提醒");
+        readonly DispatcherTimer refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        readonly DispatcherTimer notice = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        readonly List<string> files = new List<string>();
+        List<WinItem> windows = new List<WinItem>();
+        MeterInfo meter = new MeterInfo();
+        string[] previousFiles;
+        int selected;
+        bool compact, pinned, dialog, busy, closing;
+        int page;
+        Point? dragStart;
+        Point? anchor;
+        string positionFile;
+        readonly ContextMenu menu = new ContextMenu();
+        T UI<T>(string name) where T:FrameworkElement { return (T)root.FindName(name); }
+        TextBlock Txt(string name) { return UI<TextBlock>(name); }
+        Button Btn(string name) { return UI<Button>(name); }
+        static Visibility ShowIf(bool yes) { return yes ? Visibility.Visible : Visibility.Collapsed; }
+        static SolidColorBrush Ink(string hex) { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
+
+        public Assistant()
+        {
+            using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
+                root = (Grid)XamlReader.Load(xaml);
+            Title = "Orbit 桌面助手";
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Foreground = Ink("#F1F5FC");
+            FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
+            FontSize = 13;
+            ShowInTaskbar = false;
+            Topmost = true;
+            Content = root;
+            tabs = new[] { Btn("Home"), Btn("Find"), Btn("Stash"), Btn("Activity"), Btn("Library") };
+            query = UI<TextBox>("Query");
+            foreach (var tab in tabs)
+                tab.Click += (s,e) => Page(Array.IndexOf(tabs, (Button)s));
+            WireText(); WireWorkspace(); WireInbox();
+            Btn("Pill").Click += delegate { Open(); };
+            Btn("Fold").Click += delegate { Fold(); };
+            Btn("Pin").Click += delegate {
+                pinned = !pinned;
+                var pin = Btn("Pin");
+                pin.Background = pinned ? Ink("#304969") : Brushes.Transparent;
+                pin.ToolTip = pinned ? "取消保持展开" : "保持展开";
+                AutomationProperties.SetName(pin, (string)pin.ToolTip);
+            };
+            Btn("More").Click += delegate { Popup(Btn("More")); };
+            Btn("Reload").Click += delegate { Refresh(); };
+            Btn("RecentLink").Click += delegate { OpenDay(null); };
+            Btn("QuickFind").Click += delegate { Page(1); query.SelectAll(); };
+            Btn("UndoLayout").Click += async delegate { AfterMove(await Placement.Undo()); };
+            var hotkey=new MenuItem { Header="全局搜索   Ctrl + Alt + K",IsCheckable=true, ToolTip="仅本次运行生效" };
+            hotkey.Click+=delegate {
+                if (!SetShortcut(hotkey.IsChecked)) {
+                    hotkey.IsChecked=!hotkey.IsChecked;
+                    if (compact) Open();
+                    Notify("快捷键被占用或当前不可用");
+                }
+            };
+            menu.Items.Add(hotkey);
+            AddAction("移回顶部中央", delegate { Center(); RememberPosition(); });
+            AddAction("隐藏到托盘", delegate { StopWatching(); Fold(); Hide(); });
+            menu.Items.Add(new Separator());
+            AddAction("退出 Orbit", Close);
+            MouseRightButtonUp += (s,e) => { if (!(e.OriginalSource is TextBox) && !query.IsMouseOver && !Box("TextContent").IsMouseOver && !Box("TextTitle").IsMouseOver && !Box("ReplyText").IsMouseOver && !Box("SessionQuery").IsMouseOver) Popup(null); };
+            AttachDrag(UI<Grid>("Header"));
+            AttachDrag(Btn("Pill"));
+            Btn("Clear").Click += delegate { query.Clear(); query.Focus(); };
+            query.TextChanged += delegate { Filter(); };
+            query.PreviewKeyDown += (s,e) => {
+                if (e.Key != Key.Enter && e.Key != Key.Down && e.Key != Key.Up) return;
+                MoveSelection(e.Key);
+                e.Handled=true;
+            };
+            PreviewKeyDown += (s,e) => {
+                if (!compact && page==4 && editing && e.Key==Key.S && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
+                    Commit(false); e.Handled=true;
+                }
+                if (!compact && page==2 && e.Key==Key.V && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
+                    Paste(); e.Handled=true;
+                }
+                if (e.Key==Key.K && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
+                    if (compact) Open();
+                    Page(1); query.SelectAll(); e.Handled=true;
+                }
+            };
+            KeyDown += (s,e) => {
+                if (e.Key != Key.Escape || menu.IsOpen || dialog) return;
+                if (page == 1 && query.Text.Length > 0) query.Clear();
+                else if (pairing) SetPairMode(false);
+                else if (reply!=null) CloseReply();
+                else if (reminder!=null) CloseReminder();
+                else if (page==3 && Box("SessionQuery").Text.Length>0) Box("SessionQuery").Clear();
+                else if (page==3 && dayFilter.HasValue) ClearDay();
+                else if (page==4 && editing) LeaveEditor();
+                else Fold();
+                e.Handled = true;
+            };
+            Btn("AddFile").Click += delegate { ChooseFiles(); };
+            Btn("Paste").Click += delegate { Paste(); };
+            Btn("RemoveAll").Click += delegate { previousFiles=files.ToArray(); files.Clear(); FileRows(); };
+            Btn("Undo").Click += delegate {
+                if (previousFiles==null) return;
+                files.Clear();
+                files.AddRange(previousFiles);
+                previousFiles=null;
+                FileRows();
+            };
+            AllowDrop = true;
+            PreviewDragOver += (s,e) => {
+                bool valid = e.Data.GetDataPresent(DataFormats.FileDrop) && (e.AllowedEffects & DragDropEffects.Copy) != 0;
+                e.Effects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            PreviewDrop += (s,e) => {
+                e.Effects = DragDropEffects.None;
+                if (e.Data.GetDataPresent(DataFormats.FileDrop) && (e.AllowedEffects & DragDropEffects.Copy) != 0) {
+                    var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (paths != null) { Open(); Page(2); AddFiles(paths); e.Effects = DragDropEffects.Copy; }
+                }
+                e.Handled = true;
+            };
+            tray = new Forms.NotifyIcon { Text = Title, Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location) };
+            var actions = new Forms.ContextMenuStrip();
+            actions.Items.Add("打开 Orbit", null, delegate { Open(); });
+            laterItem.Click+=delegate { OpenLater(); };
+            actions.Items.Add(laterItem);
+            actions.Items.Add("移回顶部中央", null, delegate { Open(); Center(); RememberPosition(); });
+            actions.Items.Add("退出 Orbit", null, delegate { Close(); });
+            tray.ContextMenuStrip = actions;
+            tray.BalloonTipClicked += delegate { OpenLater(); };
+            tray.MouseClick += (s,e) => { if (e.Button == Forms.MouseButtons.Left) Open(); };
+            refresh.Tick += delegate { if (IsVisible) Refresh(); };
+            notice.Tick += delegate { notice.Stop(); UI<Border>("Toast").Visibility = Visibility.Collapsed; };
+            Deactivated += delegate {
+                if (IsVisible && !closing && !dialog && !menu.IsOpen && !pinned) Fold();
+            };
+            Closing += (s,e)=>{
+                if (pasting) { e.Cancel=true; closeAfterPaste=true; }
+                else if (Dirty && !closing) {
+                    dialog=true;
+                    var answer=MessageBox.Show(this,"有未保存的常用语，确定放弃修改并退出吗？","Orbit",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No);
+                    dialog=false;
+                    if (answer!=MessageBoxResult.Yes) { e.Cancel=true; Open(); Page(4); }
+                }
+                if (!e.Cancel) { closing=true; if (shortcut) SetShortcut(false); }
+            };
+            Closed += delegate {
+                refresh.Stop(); notice.Stop(); alarm.Stop(); StopWatching(); ClearUnused();
+                tray.Visible = false;
+                actions.Dispose(); tray.Icon.Dispose(); tray.Dispose();
+            };
+            SetupDial();
+            Resize(false, SystemParameters.WorkArea);
+            Center();
+            Page(0);
+            FileRows();
+            Loaded += delegate {
+                tray.Visible = true;
+                pulse.Tick+=delegate { pulse.Stop(); if (IsVisible) Fetch(false); };
+                Refresh(); refresh.Start();
+            };
+        }
+
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+        bool shortcut;
+        bool SetShortcut(bool enable)
+        {
+            if (enable==shortcut) return true;
+            var handle=new WindowInteropHelper(this).Handle;
+            var source=HwndSource.FromHwnd(handle);
+            if (source==null) return false;
+            if (enable) {
+                if (!RegisterHotKey(handle,1,0x4003,0x4B)) return false; // MOD_NOREPEAT | CTRL | ALT, K
+                source.AddHook(ShortcutMessage);
+            } else {
+                if (!UnregisterHotKey(handle,1)) return false;
+                source.RemoveHook(ShortcutMessage);
+            }
+            shortcut=enable;
+            return true;
+        }
+        IntPtr ShortcutMessage(IntPtr hwnd,int msg,IntPtr id,IntPtr key,ref bool handled)
+        {
+            if (msg==0x312 && id.ToInt32()==1 && !closing && !dialog) {
+                handled=true;
+                menu.IsOpen=false;
+                Open();
+                Page(1); query.SelectAll();
+            }
+            return IntPtr.Zero;
+        }
+        void AddAction(string name, Action action)
+        {
+            var item = new MenuItem { Header = name };
+            item.Click += delegate { action(); };
+            menu.Items.Add(item);
+        }
+        void Popup(FrameworkElement target)
+        {
+            menu.PlacementTarget = target ?? root;
+            menu.Placement = target == null ? PlacementMode.MousePoint : PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+        void AttachDrag(FrameworkElement bar)
+        {
+            bar.PreviewMouseLeftButtonDown += (s,e) => {
+                if (bar != Btn("Pill") && (Btn("Pin").IsMouseOver || Btn("More").IsMouseOver || Btn("Fold").IsMouseOver)) return;
+                dragStart = e.GetPosition(this);
+            };
+            bar.PreviewMouseMove += (s,e) => {
+                if (!dragStart.HasValue || e.LeftButton != MouseButtonState.Pressed || (e.GetPosition(this) - dragStart.Value).Length < 5) return;
+                dragStart = null;
+                Mouse.Capture(null);
+                if (Mouse.LeftButton == MouseButtonState.Pressed) DragMove();
+                Clamp(WorkArea());
+                RememberPosition();
+                e.Handled = true;
+            };
+            PreviewMouseLeftButtonUp += delegate { dragStart = null; };
+        }
+        Rect WorkArea()
+        {
+            var source = PresentationSource.FromVisual(this);
+            if (source == null || source.CompositionTarget == null) return SystemParameters.WorkArea;
+            var pixels = source.CompositionTarget.TransformToDevice;
+            var area = Forms.Screen.FromPoint(new System.Drawing.Point(
+                (int)((Left+Width/2)*pixels.M11),(int)((Top+Height/2)*pixels.M22))).WorkingArea;
+            return new Rect(area.Left/pixels.M11, area.Top/pixels.M22, area.Width/pixels.M11, area.Height/pixels.M22);
+        }
+        void UsePosition(string path)
+        {
+            positionFile=path;
+            try {
+                if (!File.Exists(path) || new FileInfo(path).Length>64) return;
+                var values=File.ReadAllText(path).Trim().Split(',');
+                int x,y;
+                if (values.Length!=2 || !int.TryParse(values[0],out x) || !int.TryParse(values[1],out y)) return;
+                anchor=new Point(x,y);
+                Left=x-Width/2; Top=y;
+                SourceInitialized+=delegate {
+                    var area=WorkArea();
+                    if (!area.Contains(anchor.Value)) { Center(); anchor=null; area=SystemParameters.WorkArea; }
+                    Fold();
+                    Clamp(area);
+                };
+            } catch (IOException) {} catch (UnauthorizedAccessException) {}
+        }
+        void RememberPosition()
+        {
+            anchor=new Point(Math.Round(Left+Width/2),Math.Round(Top));
+            if (positionFile==null) return;
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(positionFile));
+                File.WriteAllText(positionFile,anchor.Value.X+","+anchor.Value.Y);
+            }
+            catch (IOException) { Notify("无法保存窗口位置"); }
+            catch (UnauthorizedAccessException) { Notify("没有保存窗口位置的权限"); }
+        }
+        void Center()
+        {
+            var area = SystemParameters.WorkArea;
+            Left = area.Left + Math.Round((area.Width - Width)/2);
+            Top = area.Top;
+            anchor=null;
+        }
+        void Clamp(Rect area)
+        {
+            Left = Math.Max(area.Left, Math.Min(Left, area.Right-Width));
+            Top = Math.Max(area.Top, Math.Min(Top, area.Bottom-Height));
+        }
+        void Resize(bool small, Rect area)
+        {
+            double middle = Left + Width/2;
+            compact = small;
+            Width = Math.Min(area.Width, small ? 284 : 464);
+            Height = Math.Min(area.Height, small ? 68 : 632);
+            UI<Grid>("Panel").Visibility = ShowIf(!small);
+            Btn("Pill").Visibility = ShowIf(small);
+            UI<Border>("Shape").CornerRadius = new CornerRadius(small ? 22 : 26);
+            if (anchor.HasValue) { middle=anchor.Value.X; Top=anchor.Value.Y; }
+            if (!double.IsNaN(middle)) { Left = Math.Round(middle-Width/2); Clamp(area); }
+            if (IsVisible && SystemParameters.ClientAreaAnimation) {
+                var scale = new ScaleTransform();
+                root.RenderTransformOrigin = new Point(.5,0);
+                root.RenderTransform = scale;
+                var animation = new DoubleAnimation(small ? .88 : .90,1,TimeSpan.FromMilliseconds(175))
+                    { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty,animation);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty,animation);
+            }
+        }
+        void Fold()
+        {
+            if (compact) return;
+            UI<Border>("Toast").Visibility = Visibility.Collapsed;
+            if (pairing) SetPairMode(false);
+            CloseReply();
+            CloseReminder();
+            dayFilter=null;
+            Box("SessionQuery").Clear();
+            query.Clear();
+            Resize(true, WorkArea());
+        }
+        internal void Open()
+        {
+            if (closing) return;
+            if (compact) Resize(false,WorkArea());
+            if (!IsVisible) Show();
+            Activate();
+            if (due>0 || unread>0) { scope=due>0 ? 3 : 0; dayFilter=null; Box("SessionQuery").Clear(); }
+            Page(page==4 && editing ? 4 : due+unread>0 ? 3 : page==2 && files.Count>0 ? 2 : 0);
+            if (inboxHome!=null) ScanHistory();
+            Refresh();
+        }
+        void Page(int i)
+        {
+            if (page!=i) {
+                UI<Border>("Toast").Visibility=Visibility.Collapsed;
+                if (editing) EditorStatus();
+            }
+            page = i;
+            if (i!=3) CloseReminder();
+            if (pairing && i!=1) SetPairMode(false);
+            if (reply!=null) CloseReply();
+            UI<Grid>("LibraryPanel").Visibility=ShowIf(i==4);
+            if (i==4) RenderLibrary();
+            for (int k=0;k<tabs.Length;k++) {
+                tabs[k].Background = k==i ? Ink("#285071") : Brushes.Transparent;
+                tabs[k].Foreground = k==i ? Ink("#D6F7FF") : Ink("#B2C0D2");
+                tabs[k].FontWeight = k==i ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+            UI<Grid>("Overview").Visibility = ShowIf(i==0);
+            UI<Grid>("SearchPanel").Visibility = ShowIf(i==1);
+            UI<Grid>("Files").Visibility = ShowIf(i==2);
+            UI<Grid>("SessionPanel").Visibility = ShowIf(i==3);
+            if (i==0) DrawWeek();
+            if (i==1) { Filter(); query.Focus(); }
+            if (i==3) { ResetList(); if (inboxHome!=null) ScanHistory(); }
+        }
+        void Notify(string text)
+        {
+            Txt("Message").Text = text;
+            UI<Border>("Toast").Visibility = Visibility.Visible;
+            notice.Stop(); notice.Start();
+        }
+
+        static Point Polar(double angle, double radius)
+        {
+            return new Point(57 + radius*Math.Sin(angle),57 - radius*Math.Cos(angle));
+        }
+        void SetupDial()
+        {
+            var ticks = new GeometryGroup();
+            for (int k=0;k<60;k++) {
+                double a = Math.PI*k/30;
+                ticks.Children.Add(new LineGeometry(Polar(a,51),Polar(a,k%5==0 ? 56 : 53.5)));
+            }
+            UI<ShapePath>("Ticks").Data = ticks;
+        }
+        void DrawMeter()
+        {
+            bool week = meter.WeekLeft.HasValue;
+            double? value = meter.WeekLeft ?? meter.FiveLeft;
+            DateTime? reset = week ? meter.WeekReset : meter.FiveReset;
+            string amount = value.HasValue ? value.Value.ToString("0.#")+"%" : "–";
+            Txt("Amount").Text = amount;
+            Txt("Amount").FontSize = amount.Length>4 ? 23 : 28;
+            Txt("SmallAmount").Text = value.HasValue ? "剩余 "+amount : "Orbit";
+            UI<Viewbox>("MiniDial").Visibility=ShowIf(value.HasValue);
+            Txt("SmallAmount").ToolTip = value.HasValue ? (week ? "Codex 周额度" : "Codex 5 小时额度") : "暂无近一小时的额度记录";
+            Txt("Period").Text = week ? "Codex 周额度" : value.HasValue ? "Codex 5 小时额度" : "Codex 额度";
+            Txt("Reset").Text = reset.HasValue ? reset.Value.ToString("M 月 d 日  HH:mm")+" 重置" : "暂无近一小时的额度记录";
+            Txt("Until").Visibility=ShowIf(reset.HasValue && !(week && meter.FiveLeft.HasValue));
+            if (reset.HasValue) {
+                var left=reset.Value-DateTime.Now;
+                Txt("Until").Text="距重置 "+(left.Days>0 ? left.Days+" 天 "+left.Hours+" 小时" :
+                    left.Hours>0 ? left.Hours+" 小时 "+left.Minutes+" 分钟" : Math.Max(1,(int)Math.Ceiling(left.TotalMinutes))+" 分钟");
+            }
+            Txt("Stamp").Text = meter.SampleTime.HasValue ? meter.SampleTime.Value.ToString("HH:mm")+" 记录" : "";
+            Txt("Recent").Text = meter.RecentSessions < 0 ? "查看本地会话" :
+                "近 10 分钟 · "+meter.RecentSessions+" 个会话更新";
+            Txt("Recent").ToolTip = "本地 Codex 主会话，限近 7 天创建。更新数不代表进行中的任务数。";
+            Txt("OtherQuota").Visibility=ShowIf(week && meter.FiveLeft.HasValue);
+            if (week && meter.FiveLeft.HasValue)
+                Txt("OtherQuota").Text="5 小时剩余 "+meter.FiveLeft.Value.ToString("0.#")+"%  ·  "+meter.FiveReset.Value.ToString("HH:mm")+" 重置";
+            var arc = UI<ShapePath>("Arc");
+            var point=UI<System.Windows.Shapes.Ellipse>("Marker");
+            point.Visibility=ShowIf(value>0);
+            var end=Polar(Math.PI*value.GetValueOrDefault()/50,45);
+            Canvas.SetLeft(point,end.X-4);
+            Canvas.SetTop(point,end.Y-4);
+            arc.Data = null;
+            if (value >= 100) arc.Data = new EllipseGeometry(new Point(57,57),45,45);
+            else if (value > 0) {
+                var part = new ArcSegment(end,new Size(45,45),0,value>50,SweepDirection.Clockwise,true);
+                arc.Data = new PathGeometry(new[] { new PathFigure(Polar(0,45),new[] { part },false) });
+            }
+        }
+        async void Go(WinItem item)
+        {
+            bool active = await WindowList.Activate(item);
+            if (closing) return;
+            if (active) { if (!pinned) Fold(); }
+            else if (!compact) { Notify("未能切换窗口，请刷新后重试"); Refresh(); }
+        }
+        void Filter(bool keepSelection=false)
+        {
+            string q = query.Text.Trim();
+            Txt("Hint").Visibility = ShowIf(query.Text.Length==0);
+            Btn("Clear").Visibility = ShowIf(query.Text.Length>0);
+            var pane=UI<StackPanel>("WindowRows");
+            var old=keepSelection ? pane.Children.OfType<Button>().ElementAtOrDefault(selected) : null;
+            object current=old==null ? null : old.Tag;
+            var hits=WindowList.Search(windows,q);
+            if (pairing && leftWindow!=null) hits=hits.Where(w=>w.Handle!=leftWindow.Handle).ToList();
+            Fill(pane,hits,false);
+            if (!pairing && q.Length>0) {
+                var terms=q.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
+                Func<string,bool> matches=text=>terms.All(t=>text.IndexOf(t,StringComparison.OrdinalIgnoreCase)>=0);
+                LoadText();
+                foreach (var entry in saved.Concat(examples).Where(x=>matches(x.Title+" 常用语 提示词"))) {
+                    AppendMatch(pane,"text:"+entry.Id+":"+entry.Title,entry.Title,entry.Id==null ? "内置提示词   ·   查看与复制" : "常用语   ·   查看与复制",()=>EditText(entry));
+                }
+                LoadTitles();
+                foreach (var session in catalog.OrderByDescending(NewResult).ThenByDescending(s=>inbox.Stars.ContainsKey(s.Id ?? ""))) {
+                    string name=NameOf(session);
+                    if (ThreadLink(session.Id)!=null && matches(name+" "+session.Project+" Codex 会话"+(inbox.Stars.ContainsKey(session.Id) ? " 收藏" : "")))
+                        AppendMatch(pane,session.Id,name,"会话   ·   "+session.Project+"   ·   "+(NewResult(session) ? "新结果" : session.State),()=>Visit(session));
+                }
+                foreach (var file in files.Where(f=>matches(Path.GetFileName(f)+" 暂存文件"))) {
+                    AppendMatch(pane,file,Path.GetFileName(file),"暂存文件   ·   拖出使用",()=>{
+                        Page(2);
+                        var fileRows=UI<StackPanel>("FileRows").Children.OfType<DockPanel>();
+                        foreach (var other in fileRows) other.Background=Brushes.Transparent;
+                        var row=fileRows.FirstOrDefault(r=>Equals(file,r.Tag));
+                        if (row!=null) { row.BringIntoView(); row.Background=Ink("#283D56"); }
+                    });
+                }
+            }
+            var buttons=pane.Children.OfType<Button>().ToList();
+            Txt("Matches").Text=buttons.Count+(q.Length==0 ? " 个窗口" : " 个结果");
+            var win=current as WinItem;
+            selected=current==null ? 0 : win!=null ? Math.Max(0,hits.FindIndex(a=>a.Handle==win.Handle && a.Pid==win.Pid)) :
+                Math.Max(0,buttons.FindIndex(b=>Equals(b.Tag,current)));
+            if (selected==0) UI<ScrollViewer>("Results").ScrollToTop();
+            MoveSelection(Key.None);
+        }
+        void AppendMatch(StackPanel pane,string id,string name,string hint,Action action)
+        {
+            if (pane.Children.Count==1 && pane.Children[0] is TextBlock) pane.Children.Clear();
+            var row=new Button { Tag=id,Height=56,Padding=new Thickness(15,0,14,0),ToolTip=name,HorizontalContentAlignment=HorizontalAlignment.Stretch };
+            var line=new DockPanel();
+            var icon=Symbol(id.StartsWith("text:") ? "\uE8A4" : files.Contains(id) ? "\uE8B7" : "\uE8F2");
+            icon.FontSize=17;
+            icon.Foreground=Ink("#89D9FF");
+            icon.Margin=new Thickness(0,0,18,0);
+            line.Children.Add(icon);
+            var arrow=Symbol("\uE76C");
+            DockPanel.SetDock(arrow,Dock.Right);
+            line.Children.Add(arrow);
+            var label=new StackPanel { VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0) };
+            label.Children.Add(TextLabel(name,14,"#EFF6FF"));
+            label.Children.Add(TextLabel(hint,12,"#A4BBD1"));
+            line.Children.Add(label);
+            row.Content=line;
+            row.Click+=delegate { action(); };
+            AutomationProperties.SetName(row,name+"，"+hint);
+            pane.Children.Add(row);
+        }
+        StackPanel SplitActions(WinItem item)
+        {
+            var controls=new StackPanel { Orientation=Orientation.Horizontal };
+            foreach (bool right in new[]{false,true}) {
+                string label=right ? "右半屏" : "左半屏";
+                var tool=new Button { Width=37,Height=32,ToolTip=label,Margin=new Thickness(3,0,0,0),Background=Ink("#142B85C0") };
+                var shape=new Grid { Width=18,Height=14 };
+                shape.Children.Add(new Border { BorderBrush=Ink("#96B8D6"),CornerRadius=new CornerRadius(2),BorderThickness=new Thickness(1) });
+                shape.Children.Add(new Border { HorizontalAlignment=right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                    Background=Ink("#8CD8FF"),Margin=new Thickness(2),Width=6,CornerRadius=new CornerRadius(1) });
+                tool.Content=shape;
+                AutomationProperties.SetName(tool,item.App+" "+label);
+                tool.Click+=async (s,e)=>{ e.Handled=true; AfterMove(await Placement.Snap(item,right)); };
+                controls.Children.Add(tool);
+            }
+            return controls;
+        }
+        void AfterMove(string error)
+        {
+            if (closing) return;
+            Btn("UndoLayout").Visibility=ShowIf(Placement.CanUndo);
+            if (error!=null) Notify(error);
+            if (page==1 && !compact) query.Focus();
+        }
+        void MoveSelection(Key key)
+        {
+            var rows=UI<StackPanel>("WindowRows").Children.OfType<Button>().ToArray();
+            if (rows.Length==0) return;
+            if (key==Key.Enter) { rows[selected].RaiseEvent(new RoutedEventArgs(Button.ClickEvent,rows[selected])); return; }
+            rows[selected].Background=Brushes.Transparent;
+            int diff=key==Key.Down ? 1 : key==Key.Up ? -1 : 0;
+            selected=(selected+rows.Length+diff)%rows.Length;
+            rows[selected].Background=Ink("#293F57");
+            rows[selected].BringIntoView();
+        }
+        static TextBlock TextLabel(string text, double size, string color)
+        {
+            return new TextBlock { Text=text,Foreground=Ink(color),FontSize=size,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center };
+        }
+        static TextBlock Symbol(string glyph)
+        {
+            var t = TextLabel(glyph,14,"#8CA6C1");
+            t.FontFamily = new FontFamily("Segoe Fluent Icons");
+            return t;
+        }
+        void Fill(StackPanel target, List<WinItem> items, bool overview)
+        {
+            target.Children.Clear();
+            if (items.Count==0)
+            {
+                var none = TextLabel(overview ? "还未发现 AI 客户端窗口" : "没有找到匹配项",13,"#A9BBD1");
+                none.Margin = new Thickness(6,24,6,0);
+                none.HorizontalAlignment = HorizontalAlignment.Center;
+                target.Children.Add(none);
+                return;
+            }
+            foreach (var item in items)
+            {
+                var row = new Button { Height = overview ? 47 : 56, HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                    Tag=item, ToolTip=item.Title, Padding=new Thickness(8,0,10,0) };
+                AutomationProperties.SetName(row,(pairing && !overview ? "选择窗口 " : "切换到 ")+item.App+" "+item.Title);
+                var line = new DockPanel();
+                var badge = new Border { Width=30,Height=30,CornerRadius=new CornerRadius(9),Margin=new Thickness(0,0,12,0),Background=Ink("#283445") };
+                if (item.Ai=="Codex" || item.Ai=="ChatGPT") badge.Background = Ink("#E4EFF9");
+                if (item.Icon!=null) {
+                    var icon = new Image { Source=item.Icon,Width=23,Height=23 };
+                    RenderOptions.SetBitmapScalingMode(icon,BitmapScalingMode.HighQuality);
+                    badge.Child = icon;
+                } else badge.Child = new TextBlock { Text=item.App.Substring(0,1).ToUpperInvariant(),HorizontalAlignment=HorizontalAlignment.Center };
+                line.Children.Add(badge);
+                FrameworkElement arrow = overview ? (FrameworkElement)Symbol("\uE8A7") : pairing ? (FrameworkElement)Symbol("\uE76C") : SplitActions(item);
+                DockPanel.SetDock(arrow,Dock.Right);
+                line.Children.Add(arrow);
+                var title = new StackPanel { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(0,0,10,0) };
+                var primary = TextLabel(item.App,14,"#F2F6FC");
+                primary.FontWeight = FontWeights.SemiBold;
+                title.Children.Add(primary);
+                string note;
+                if (!overview || items.Count(w=>w.Ai==item.Ai)>1)
+                    title.Children.Add(TextLabel(item.Title,11.5,"#AABBD0"));
+                else if (clients.TryGetValue(item.Ai,out note))
+                    title.Children.Add(TextLabel(note,11.5,"#A6BFD7"));
+                line.Children.Add(title);
+                row.Content = line;
+                row.Click += (s,e)=>{ if (e.OriginalSource!=row) return; if (!overview && pairing) ChoosePair(item); else Go(item); };
+                target.Children.Add(row);
+            }
+        }
+
+        void ChooseFiles()
+        {
+            dialog = true;
+            try {
+                var picker = new Microsoft.Win32.OpenFileDialog { Multiselect=true,Title="添加到暂存区",CheckFileExists=true,DereferenceLinks=false };
+                if (picker.ShowDialog(this)==true) AddFiles(picker.FileNames);
+            } finally { dialog=false; }
+        }
+        void AddFiles(string[] paths)
+        {
+            int skipped = 0;
+            foreach (string p in paths.Reverse())
+            {
+                if (String.IsNullOrWhiteSpace(p) || p.Length<3 || !Char.IsLetter(p[0]) || p[1]!=':' || (p[2]!='\\' && p[2]!='/') || !File.Exists(p)) { skipped++; continue; }
+                previousFiles=null;
+                files.RemoveAll(f=>String.Equals(f,p,StringComparison.OrdinalIgnoreCase));
+                files.Insert(0,p);
+            }
+            FileRows();
+            if (skipped>0) Notify("已跳过文件夹或不可用的文件");
+        }
+        void FileRows()
+        {
+            ClearUnused();
+            Txt("FileCount").Text = "已暂存 "+files.Count+" 个文件";
+            Txt("StashTitle").Text = "暂存"+(files.Count==0 ? "" : " "+files.Count);
+            UI<StackPanel>("BatchTools").Visibility=ShowIf(files.Count>0);
+            Txt("FileTip").Visibility=ShowIf(files.Count==0);
+            Btn("AllFiles").Content=files.Count>1 ? "拖出 / 复制全部" : "复制文件";
+            Btn("RemoveAll").Visibility = ShowIf(files.Count>0);
+            Btn("Undo").Visibility = ShowIf(previousFiles!=null);
+            var rows = UI<StackPanel>("FileRows");
+            rows.Children.Clear();
+            foreach (string file in files)
+            {
+                var row = new DockPanel { Tag=file,Height=48, Margin=new Thickness(6,0,0,0) };
+                var remove = new Button { Content="\uE711", Style=(Style)root.FindResource("Symbol"), ToolTip="从列表移除" };
+                AutomationProperties.SetName(remove,"移除 "+Path.GetFileName(file));
+                remove.Click += delegate { previousFiles=files.ToArray(); files.Remove(file); FileRows(); };
+                DockPanel.SetDock(remove,Dock.Right);
+                row.Children.Add(remove);
+                BitmapSource preview;
+                bool screenshot=previews.TryGetValue(file,out preview);
+                FrameworkElement glyph=screenshot ? (FrameworkElement)new Image { Width=46,Height=34,Source=preview,Stretch=Stretch.Uniform } : Symbol("\uE8A5");
+                glyph.Margin = new Thickness(0,0,12,0);
+                row.Children.Add(glyph);
+                var drag = new StackPanel { Background=Brushes.Transparent,VerticalAlignment=VerticalAlignment.Center,Cursor=Cursors.Hand,ToolTip=file };
+                drag.Children.Add(TextLabel(Path.GetFileName(file),13,"#F2F7FF"));
+                drag.Children.Add(TextLabel(screenshot ? "临时截图   ·   PNG" : Path.GetDirectoryName(file),11.5,"#A8B6C8"));
+                AttachTransfer(drag,file);
+                row.Children.Add(drag);
+                rows.Children.Add(row);
+            }
+        }
+    }
+}

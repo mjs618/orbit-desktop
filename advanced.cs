@@ -1,0 +1,162 @@
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Input;
+
+partial class Probe
+{
+    const BindingFlags Hidden=BindingFlags.NonPublic|BindingFlags.Instance;
+    static DataObject clipboard;
+    static object Call(string method,params object[] args) { return w.GetType().GetMethod(method,Hidden).Invoke(w,args); }
+    static async Task Wait(Func<bool> ready,string name)
+    {
+        for (int i=0;i<60 && !ready();i++) await Task.Delay(50);
+        Check(ready(),name);
+    }
+    static Button[] Rows(string name) { return Get<StackPanel>(name).Children.OfType<Button>().ToArray(); }
+    static Button FindChild(Button button,string prefix) {
+        return ((DockPanel)button.Content).Children.OfType<Button>().Single(b=>AutomationProperties.GetName(b).StartsWith(prefix));
+    }
+    static async Task OpenFixture(string dir)
+    {
+        w=(Window)Activator.CreateInstance(Assembly.LoadFrom("Orbit.exe").GetType("Orbit.Assistant"));
+        content=(Grid)w.Content;
+        Call("UsePosition",Path.Combine(dir,"position.txt"));
+        w.GetType().GetField("writeClipboard",Hidden).SetValue(w,(Action<DataObject>)(data=>clipboard=data));
+        w.Show();w.Activate();
+        await Wait(()=>Get<TextBlock>("SmallCount").Text.Length>0,"native panel ready");
+        await Click("Pin");
+    }
+    static async Task Daily()
+    {
+        var dir=Path.GetFullPath("daily-"+Guid.NewGuid().ToString("N"));
+        var day=Path.Combine(dir,"sessions",DateTime.Now.ToString("yyyy/MM/dd"));
+        Directory.CreateDirectory(day);
+        var dat=Path.Combine(dir,"snippets.dat");
+        Process first=null,second=null;
+        var bar=Bar();
+        try {
+            first=Process.Start("OrbitFixture.exe","A"); second=Process.Start("OrbitFixture.exe","B");
+            isolated=TestProfile.Isolate(Assembly.LoadFrom("Orbit.exe"),dir,first,second);
+            first.WaitForInputIdle(5000); second.WaitForInputIdle(5000);
+            await Task.Delay(350);
+            await OpenFixture(dir);
+            await Click("QuickPair");
+            var query=Get<TextBox>("Query");
+            query.Text="配对验收";
+            await Wait(()=>Rows("WindowRows").Length==2,"both pairing fixtures found");
+            var a=Rows("WindowRows").Single(r=>r.ToolTip.ToString().EndsWith(" A"));
+            Box x,y,l,r2;
+            Check(GetWindowRect(first.MainWindowHandle,out x),"first fixture bounds");
+            Check(GetWindowRect(second.MainWindowHandle,out y),"second fixture bounds");
+            await Click(a);
+            query.Text="配对验收";
+            await Task.Delay(120);
+            Check(Rows("WindowRows").Length==1 && Rows("WindowRows")[0].ToolTip.ToString().EndsWith(" B"),"left fixture excluded from right");
+            Snap("pair");
+            await Click(Rows("WindowRows")[0]);
+            await Wait(()=>Get<Button>("UndoLayout").IsVisible,"pair complete with undo available");
+            Check(GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2) &&
+                l.L<r2.L && l.R<=r2.L+32 && !x.Equals(l) && !y.Equals(r2),"panel placed both fixtures");
+            await Click("UndoLayout");
+            await Wait(()=>!Get<Button>("UndoLayout").IsVisible,"paired undo committed");
+            Check(GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2) && x.Equals(l) && y.Equals(r2),"both previous positions restored");
+            await Click("TogglePair"); await Click("TogglePair");
+            Check(!Get<Grid>("PairBar").IsVisible,"cancel pair before selection");
+            await Click("Home");
+            string id=Guid.NewGuid().ToString("D");
+            string stamp=DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+            string file=Path.Combine(day,"rollout-test-"+id+".jsonl");
+            string text="本周交付进展\n\n窗口管理已支持左右并排。选择两扇普通窗口后，各占一半工作区，原来的任务栏仍可使用。\n\n已复测\n• 两扇窗口可以一次还原\n• 手动移动后，撤销会保留新布局\n\n接下来用不同缩放比例的两台显示器验证边界。";
+            File.WriteAllText(Path.Combine(dir,"session_index.jsonl"),"{\"id\":\""+id+"\",\"thread_name\":\"整理本周交付进展\"}\n");
+            var header="{\"timestamp\":\""+stamp+"\",\"ordinal\":0,\"type\":\"session_meta\",\"payload\":{\"id\":\""+id+"\",\"cwd\":\"D:\\\\demo\",\"runtime_workspace_roots\":[\"D:\\\\demo\"],\"originator\":\"desktop\",\"source\":\"vscode\",\"thread_source\":\"user\",\"base_instructions\":{\"text\":\"example\"}}}\n";
+            var done="{\"timestamp\":\""+stamp+"\",\"ordinal\":17,\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"turn_id\":\""+Guid.NewGuid()+"\",\"last_agent_message\":\""+text.Replace("\n","\\n")+"\",\"duration_ms\":12000}}\n";
+            File.WriteAllText(file,header+done);
+            await Wait(()=>Get<TextBlock>("SmallCount").Text.Contains("1 条新结果"),"watcher delivers synthetic result");
+            await Click("Activity");
+            Check(Get<TextBox>("ReplyText").Text=="" && !File.Exists(dat),"reply not fetched or saved on listing");
+            await Click(FindChild(Rows("SessionRows").Single(),"预览"));
+            await Wait(()=>Get<Button>("ReplyCopy").IsVisible,"result preview ready");
+            Check(Get<TextBox>("ReplyText").Text.Replace("\r","")==text && !Get<TextBlock>("SmallCount").Text.Contains("新结果"),"preview exact response, only now acknowledge");
+            await Task.Delay(2600);
+            Snap("reply");
+            await Click("ReplyCopy");
+            Check(clipboard.GetText().Replace("\r","")==text && !File.Exists(dat),"copy reply to test sink without saving");
+            await Click("ReplyBack");
+            Check(Get<TextBox>("ReplyText").Text=="" && Get<Grid>("SessionPanel").IsVisible,"clear body on back");
+            await Click(FindChild(Rows("SessionRows").Single(),"预览"));
+            await Wait(()=>Get<Button>("ReplySave").IsVisible,"preview reopened");
+            await Click("ReplySave");
+            Check(Get<TextBox>("ReplyText").Text=="" && !File.Exists(dat) && Get<TextBox>("TextContent").Text.Replace("\r","")==text,"draft from preview requires explicit save");
+            var title=Get<TextBox>("TextTitle");
+            var body=Get<TextBox>("TextContent");
+            title.Text="周报交接模板";
+            body.Text="请按「已完成、待验证、下一步」整理这周的工作，总结关键证据和剩余风险。\r\n\r\n每项都标注负责人和计划完成时间，没提到的内容请保留空白。";
+            string original=body.Text;
+            await Click("Home");await Click("Library");
+            await Click("Fold");await Click("Pill");await Task.Delay(250);
+            Check(body.IsVisible && body.Text==original && !File.Exists(dat),"unsaved draft survives tab switch and folding");
+            Snap("editor");
+            await Click("SaveText");
+            Check(File.Exists(dat) && Rows("SnippetRows").Count(b=>b.Tag!=null)==1,"saved one custom snippet");
+            w.Close();w=null;
+            await OpenFixture(dir);
+            await Click("Library");
+            Check(Rows("SnippetRows").Count(b=>b.Tag!=null)==1,"custom snippet survives restart");
+            Snap("library");
+            var example=Rows("SnippetRows").First(b=>b.Tag==null);
+            await Click(FindChild(example,"复制"));
+            Check(clipboard.GetText().Contains("交接") && !Get<Grid>("Composer").IsVisible,"copy preset without editing");
+            await Click("Find");
+            Get<TextBox>("Query").Text="周报 模板";
+            Check(Rows("WindowRows").Length==1,"search finds saved title");
+            Call("MoveSelection",Key.Enter);
+            var contentBox=Get<TextBox>("TextContent");
+            Check(contentBox.IsVisible && contentBox.Text==original,"open saved text by enter");
+            contentBox.Text="修改后的交接说明";
+            await Click("SaveText");
+            await Click(Rows("SnippetRows").Single(b=>b.Tag!=null));
+            Check(contentBox.Text=="修改后的交接说明","edit persists");
+            await Click("DeleteText");
+            Check(contentBox.IsVisible,"delete must be confirmed");
+            await Click("DeleteText");await Click("ReloadText");
+            Check(!Rows("SnippetRows").Any(b=>b.Tag!=null),"delete and reload from disk");
+            await Click("NewText");contentBox.Text="未保存的草稿";
+            await Click("SaveText");
+            Check(contentBox.IsVisible && Get<TextBlock>("Message").Text.Contains("标题"),"empty title refused, draft stays");
+            await Click("Discard");
+            Check(contentBox.IsVisible,"dirty discard protected");
+            await Click("Discard");
+            await Click("Stash");
+            var one=Path.Combine(dir,"工作记录.txt");
+            var two=Path.Combine(dir,"复核清单.md");
+            File.WriteAllText(one,"a");File.WriteAllText(two,"b");
+            Call("AddFiles",(object)new[]{one,two});
+            await Click("AllFiles");
+            Check(((string[])clipboard.GetData(DataFormats.FileDrop)).SequenceEqual(new[]{one,two}),"batch file copy retains pick order");
+            await Click("AllPaths");
+            Check(clipboard.GetText()==one+Environment.NewLine+two,"batch text contains both full paths");
+            var last=clipboard;
+            File.Move(two,two+".moved");
+            await Click("AllFiles");
+            Check(last==clipboard && Get<TextBlock>("Message").Text.Contains("移走"),"no partial copy when one file missing");
+            await Click("RemoveAll");
+            Check(File.ReadAllText(one)=="a" && File.ReadAllText(two+".moved")=="b","both original files preserved");
+            Check(Bar()==bar,"taskbar intact after all daily operations");
+        } finally {
+            if (w!=null) {
+                if ((bool)w.GetType().GetField("editing",Hidden).GetValue(w)) {
+                    w.GetType().GetField("editing",Hidden).SetValue(w,false);
+                }
+                w.Close();
+            }
+            foreach(var p in new[]{first,second}) if(p!=null && !p.HasExited) { p.CloseMainWindow(); p.WaitForExit(3000); }
+        }
+    }
+}

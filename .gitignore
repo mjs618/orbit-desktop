@@ -1,0 +1,20 @@
+# Build and verification run in this directory. Keep only source and resources.
+*
+!*/
+!/*.cs
+!/*.ps1
+!/Orbit.ico
+!/Panel.xaml
+!/app.manifest
+!/*.md
+!/LICENSE
+!/.gitignore
+!/.gitattributes
+!/bench/*.cs
+!/bench/*.ps1
+!/*-test/*.cs
+!/*-test/*.ps1
+!/docs/reminders.png
+!/docs/snooze.png
+# The drag-and-drop probe can create a local Markdown file.
+Orbit-Drop*.md
