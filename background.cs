@@ -23,6 +23,9 @@ partial class Probe
         var original=Bar();
         try {
             var old=Record(dir,"昨日跟进",DateTimeOffset.Now.AddMinutes(-10),"task_complete");
+            var longId=Record(dir,"持续写入的旧会话",DateTimeOffset.Now.AddHours(-4),"task_started");
+            var longPath=Directory.GetFiles(dir,"rollout-*"+longId+".jsonl",SearchOption.AllDirectories).Single();
+            var oldTime=File.GetLastWriteTimeUtc(longPath);
             await OpenFixture(dir);
             await Click("Activity");
             await Wait(()=>Rows("SessionRows").Any(b=>Equals(b.Tag,old)),"history loaded");
@@ -93,6 +96,21 @@ partial class Probe
             Check(!w.IsVisible && tips.Count==2 && Get<TextBlock>("SmallCount").Text=="3 条新结果","tray stop suspends updates without reopening");
             Call("OpenPending");
             await Wait(()=>Rows("SessionRows").Length==4,"pending list catches up after stopping");
+            await Click("Follow");
+            using (var writer=new FileStream(longPath,FileMode.Append,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete)) {
+                var line="{\"timestamp\":\""+DateTimeOffset.UtcNow.ToString("O")+"\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"last_agent_message\":\"更新成功\"}}\n";
+                var bytes=System.Text.Encoding.UTF8.GetBytes(line);
+                writer.Write(bytes,0,bytes.Length);
+                writer.Flush(true);
+                File.SetLastWriteTimeUtc(longPath,oldTime);
+                Check(File.GetLastWriteTimeUtc(longPath)==oldTime,"open writer retains old modification time");
+                await Wait(()=>Get<TextBlock>("SmallCount").Text=="5 条新结果","old open log updated by length");
+                await Wait(()=>tips.Count==3,"completion detected without closing writer");
+                Call("OpenPending");
+                await Wait(()=>Rows("SessionRows").Length==5 && Equals(Rows("SessionRows")[0].Tag,longId),"long-running thread sorted by event time");
+                await Click(FindChild(Rows("SessionRows")[0],"预览"));
+                await Wait(()=>Get<TextBox>("ReplyText").Text=="更新成功","preview while old log is still open");
+            }
             Check(Bar()==original,"background taskbar unchanged");
         } finally { if(w!=null)w.Close(); }
     }

@@ -1,4 +1,4 @@
-# Orbit 桌面助手 0.7
+# Orbit 桌面助手 0.7.1
 
 Orbit 是一个 Windows 悬浮工具。用它接着处理 Codex 会话、暂存文件或排列两个窗口，Windows 任务栏照常使用。应用在本机运行，无需配置模型密钥。
 
@@ -56,7 +56,7 @@ Orbit 是一个 Windows 悬浮工具。用它接着处理 Codex 会话、暂存�
 
 | 可单独运行的命令 | 检查范围 |
 | --- | --- |
-| `.\probe.ps1 background` | 后台跟进、通知合并、待办去重及停止跟进 |
+| `.\probe.ps1 background` | 持续写入的长会话、后台跟进、通知合并、待办去重及停止跟进 |
 | `.\probe.ps1 continuity` | 跨日、未读、收藏、提醒、推迟与重开 |
 | `.\probe.ps1 daily` | 回复预览、常用语、双窗并排、批量复制 |
 | `.\probe.ps1 layout` | 窗口位置恢复和屏幕边界 |

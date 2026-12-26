@@ -64,6 +64,9 @@ namespace Orbit
 
         // Keep parsed metadata only. Expiry is checked again on every call, even for unchanged files.
         static Dictionary<string,Snapshot> cache = new Dictionary<string,Snapshot>();
+        // NTFS can retain an old LastWriteTime while a client keeps its writer open.
+        struct Observation { public long Length; public DateTime Written, Grew; }
+        static Dictionary<string,Observation> observed=new Dictionary<string,Observation>();
         static readonly byte[] EventStart = Encoding.ASCII.GetBytes(",\"type\":\"event_msg\",\"payload\":{\"type\":\"");
         static readonly byte[] Instructions = Encoding.ASCII.GetBytes(",\"base_instructions\":");
         static readonly Regex Prefix = new Regex("^\\{\"timestamp\":\"([^\"]+)\"(?:,\"ordinal\":[0-9]+)?$");
@@ -221,7 +224,7 @@ namespace Orbit
             DateTime? done=data.Completed>since ? data.Completed : null;
             DateTime? activity=data.StateTime>since ? data.StateTime : null;
             return new SessionItem { Id=data.Id,Project=data.Project,State=activity.HasValue ? data.State : "近期更新",
-                Updated=f.LastWriteTime,Completed=done,ActivityTime=activity,Result=done.HasValue && activity==done ? data.Result : null,
+                Updated=activity>f.LastWriteTime ? activity.Value : f.LastWriteTime,Completed=done,ActivityTime=activity,Result=done.HasValue && activity==done ? data.Result : null,
                 Started=activity.HasValue && data.Started<=activity ? data.Started : null };
         }
 
@@ -297,6 +300,32 @@ namespace Orbit
             return result;
         }
 
+        static FileInfo[] LiveFiles(string root,DateTimeOffset now)
+        {
+            var next=new Dictionary<string,Observation>();
+            var cutoff=now.UtcDateTime.AddHours(-1);
+            var files=new List<KeyValuePair<FileInfo,DateTime>>();
+            foreach(var f in Enumerable.Range(0,7)
+                .Select(i=>new DirectoryInfo(Path.Combine(root,now.AddDays(-i).ToString("yyyy/MM/dd",CultureInfo.InvariantCulture))))
+                .Where(d=>d.Exists).SelectMany(d=>d.EnumerateFiles("rollout-*.jsonl"))) {
+                var written=f.LastWriteTimeUtc;
+                if (written>now.UtcDateTime || (f.Attributes&FileAttributes.ReparsePoint)!=0) continue;
+                var updated=written;
+                if (next.Count<CandidateLimit) {
+                    Observation last;
+                    var current=new Observation {Length=f.Length,Written=written};
+                    if (observed.TryGetValue(f.FullName,out last) && written==last.Written && f.Length>=last.Length) {
+                        current.Grew=f.Length>last.Length ? now.UtcDateTime : last.Grew;
+                        if (current.Grew>updated) updated=current.Grew;
+                    }
+                    next[f.FullName]=current;
+                }
+                if (updated>=cutoff) files.Add(new KeyValuePair<FileInfo,DateTime>(f,updated));
+            }
+            observed=next;
+            return files.OrderByDescending(pair=>pair.Value).Take(65).Select(pair=>pair.Key).ToArray();
+        }
+
         public static MeterInfo Read()
         {
             var result = new MeterInfo();
@@ -306,11 +335,7 @@ namespace Orbit
                 if (!Directory.Exists(root)) return result;
                 var now=DateTimeOffset.Now;
                 // shortcut: scan seven start dates; older resumed threads need a session index.
-                var files=Enumerable.Range(0,7)
-                    .Select(i=>new DirectoryInfo(Path.Combine(root,now.AddDays(-i).ToString("yyyy/MM/dd",CultureInfo.InvariantCulture))))
-                    .Where(d=>d.Exists).SelectMany(d=>d.EnumerateFiles("rollout-*.jsonl"))
-                    .Where(f=>f.LastWriteTimeUtc>=now.UtcDateTime.AddHours(-1) && f.LastWriteTimeUtc<=now.UtcDateTime)
-                    .OrderByDescending(f=>f.LastWriteTimeUtc).Take(65).ToArray();
+                var files=LiveFiles(root,now);
                 byte[] buffer=null,extended=null;
                 int budget=8*1024*1024;
                 var unique=new HashSet<string>();
