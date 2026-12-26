@@ -28,6 +28,8 @@ if ($LASTEXITCODE) {throw 'daily workflow failed'}
 if ($LASTEXITCODE) {throw 'continuity failed'}
 .\Probe.exe background
 if ($LASTEXITCODE) {throw 'background workflow failed'}
+.\Probe.exe glance
+if ($LASTEXITCODE) {throw 'overview workflow failed'}
 .\Probe.exe layout
 if ($LASTEXITCODE) {throw 'layout failed'}
 .\latency.ps1

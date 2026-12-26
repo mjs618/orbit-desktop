@@ -314,7 +314,14 @@ partial class Probe
     var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
     int code=0;
     app.Startup+=async delegate{
-      try{if(args.Length>0 && args[0]=="background") await Background(); else if(args.Length>0 && args[0]=="continuity") await Continuity(); else if(args.Length>0 && args[0]=="daily") await Daily(); else await Test(args.Length==0?"view":args[0]);}catch(Exception e){Console.WriteLine(e);code=1;}
+      try {
+        string mode=args.Length==0 ? "view" : args[0];
+        if(mode=="glance") await Glance();
+        else if(mode=="background") await Background();
+        else if(mode=="continuity") await Continuity();
+        else if(mode=="daily") await Daily();
+        else await Test(mode);
+      } catch(Exception e){Console.WriteLine(e);code=1;}
       finally{app.Shutdown();}
     };
     app.Run();return code;

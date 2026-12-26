@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.7.1.0")]
+[assembly: AssemblyVersion("0.8.0.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -89,6 +89,10 @@ namespace Orbit
             foreach (var tab in tabs)
                 tab.Click += (s,e) => Page(Array.IndexOf(tabs, (Button)s));
             WireText(); WireWorkspace(); WireInbox();
+            UI<UniformGrid>("Navigation").SizeChanged+=delegate { MoveTab(false); };
+            UI<Grid>("Compact").MouseEnter+=delegate { Greet("MiniCompanion"); };
+            Btn("PulseAction").MouseEnter+=delegate { Greet("Companion"); };
+            Btn("PillHome").Click+=delegate { Expand(true); };
             Btn("Pill").Click += delegate { Open(); };
             Btn("Fold").Click += delegate { Fold(); };
             Btn("Pin").Click += delegate {
@@ -119,7 +123,7 @@ namespace Orbit
             AddAction("退出 Orbit", Close);
             MouseRightButtonUp += (s,e) => { if (!(e.OriginalSource is TextBox) && !query.IsMouseOver && !Box("TextContent").IsMouseOver && !Box("TextTitle").IsMouseOver && !Box("ReplyText").IsMouseOver && !Box("SessionQuery").IsMouseOver) Popup(null); };
             AttachDrag(UI<Grid>("Header"));
-            AttachDrag(Btn("Pill"));
+            AttachDrag(UI<Grid>("Compact"));
             Btn("Clear").Click += delegate { query.Clear(); query.Focus(); };
             query.TextChanged += delegate { Filter(); };
             query.PreviewKeyDown += (s,e) => {
@@ -269,7 +273,7 @@ namespace Orbit
         void AttachDrag(FrameworkElement bar)
         {
             bar.PreviewMouseLeftButtonDown += (s,e) => {
-                if (bar != Btn("Pill") && (Btn("Pin").IsMouseOver || Btn("More").IsMouseOver || Btn("Fold").IsMouseOver)) return;
+                if (bar == UI<Grid>("Header") && (Btn("Pin").IsMouseOver || Btn("More").IsMouseOver || Btn("Fold").IsMouseOver)) return;
                 dragStart = e.GetPosition(this);
             };
             bar.PreviewMouseMove += (s,e) => {
@@ -340,7 +344,7 @@ namespace Orbit
             Width = Math.Min(area.Width, small ? 284 : 464);
             Height = Math.Min(area.Height, small ? 68 : 632);
             UI<Grid>("Panel").Visibility = ShowIf(!small);
-            Btn("Pill").Visibility = ShowIf(small);
+            UI<Grid>("Compact").Visibility = ShowIf(small);
             UI<Border>("Shape").CornerRadius = new CornerRadius(small ? 22 : 26);
             if (anchor.HasValue) { middle=anchor.Value.X; Top=anchor.Value.Y; }
             if (!double.IsNaN(middle)) { Left = Math.Round(middle-Width/2); Clamp(area); }
@@ -348,10 +352,46 @@ namespace Orbit
                 var scale = new ScaleTransform();
                 root.RenderTransformOrigin = new Point(.5,0);
                 root.RenderTransform = scale;
-                var animation = new DoubleAnimation(small ? .88 : .90,1,TimeSpan.FromMilliseconds(175))
-                    { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+                var animation = Ease(small ? .88 : .90,1,175);
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty,animation);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty,animation);
+            }
+        }
+        static DoubleAnimation Ease(double from,double to,int ms)
+        {
+            return new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(ms)) {
+                FillBehavior=FillBehavior.Stop,EasingFunction=new CubicEase { EasingMode=EasingMode.EaseOut } };
+        }
+        void Greet(string name)
+        {
+            var planet=UI<Control>(name);
+            if (!planet.IsVisible || !SystemParameters.ClientAreaAnimation) return;
+            planet.ApplyTemplate();
+            var eyes=(Grid)planet.Template.FindName("Eyes",planet);
+            var blink=new ScaleTransform();
+            eyes.RenderTransform=blink;
+            var close=Ease(1,.09,85);
+            close.AutoReverse=true;
+            blink.BeginAnimation(ScaleTransform.ScaleYProperty,close);
+            var lift=new TranslateTransform();
+            planet.RenderTransform=lift;
+            var hop=Ease(0,-planet.Height*.09,240);
+            hop.AutoReverse=true;
+            lift.BeginAnimation(TranslateTransform.YProperty,hop);
+        }
+        void MoveTab(bool animate)
+        {
+            var tab=tabs[page];
+            if (tab.ActualWidth==0) return;
+            var track=UI<Border>("TabTrack");
+            track.Width=tab.ActualWidth;
+            double x=tab.TranslatePoint(new Point(),UI<UniformGrid>("Navigation")).X;
+            var offset=track.RenderTransform as TranslateTransform;
+            if (offset==null) track.RenderTransform=new TranslateTransform(x,0);
+            else {
+                double from=offset.X;
+                offset.X=x;
+                offset.BeginAnimation(TranslateTransform.XProperty,animate && SystemParameters.ClientAreaAnimation ? Ease(from,x,155) : null);
             }
         }
         void Fold()
@@ -366,40 +406,46 @@ namespace Orbit
             query.Clear();
             Resize(true, WorkArea());
         }
-        internal void Open()
+        internal void Open() { Expand(false); }
+        void Expand(bool home)
         {
             if (closing) return;
             StopFollowing();
             if (compact) Resize(false,WorkArea());
             if (!IsVisible) Show();
             Activate();
-            if (due>0 || unread>0) { scope=due>0 ? (unread>0 ? 4 : 3) : 0; dayFilter=null; Box("SessionQuery").Clear(); }
-            Page(page==4 && editing ? 4 : due+unread>0 ? 3 : page==2 && files.Count>0 ? 2 : 0);
+            if (!home && due+unread>0) { scope=due>0 ? (unread>0 ? 4 : 3) : 0; dayFilter=null; Box("SessionQuery").Clear(); }
+            Page(home ? 0 : page==4 && editing ? 4 : due+unread>0 ? 3 : page==2 && files.Count>0 ? 2 : 0);
             if (inboxHome!=null) ScanHistory();
             Refresh();
         }
         void Page(int i)
         {
-            if (page!=i) {
+            bool changed=page!=i;
+            if (changed) {
                 UI<Border>("Toast").Visibility=Visibility.Collapsed;
                 if (editing) EditorStatus();
             }
             page = i;
+            if (changed) MoveTab(true);
             if (i!=3) CloseReminder();
             if (pairing && i!=1) SetPairMode(false);
             if (reply!=null) CloseReply();
             UI<Grid>("LibraryPanel").Visibility=ShowIf(i==4);
             if (i==4) RenderLibrary();
             for (int k=0;k<tabs.Length;k++) {
-                tabs[k].Background = k==i ? Ink("#285071") : Brushes.Transparent;
-                tabs[k].Foreground = k==i ? Ink("#D6F7FF") : Ink("#B2C0D2");
+                tabs[k].Foreground = k==i ? Ink("#EDFCFF") : Ink("#C0CDE0");
                 tabs[k].FontWeight = k==i ? FontWeights.SemiBold : FontWeights.Normal;
             }
             UI<Grid>("Overview").Visibility = ShowIf(i==0);
             UI<Grid>("SearchPanel").Visibility = ShowIf(i==1);
             UI<Grid>("Files").Visibility = ShowIf(i==2);
             UI<Grid>("SessionPanel").Visibility = ShowIf(i==3);
-            if (i==0) DrawWeek();
+            if (i==0) {
+                UI<ScrollViewer>("AiScroll").ScrollToTop();
+                DrawWeek();
+                if (changed) Greet("Companion");
+            }
             if (i==1) { Filter(); query.Focus(); }
             if (i==3) { ResetList(); if (inboxHome!=null) ScanHistory(); }
         }
@@ -581,9 +627,20 @@ namespace Orbit
         void Fill(StackPanel target, List<WinItem> items, bool overview)
         {
             target.Children.Clear();
+            if (overview) {
+                bool empty=items.Count==0;
+                Txt("ListTitle").Text=empty ? "内置提示词" : "AI 窗口";
+                if (Txt("NoWindows").Visibility!=ShowIf(empty)) UI<ScrollViewer>("AiScroll").ScrollToTop();
+                Txt("NoWindows").Visibility=ShowIf(empty);
+                Txt("Count").Visibility=ShowIf(!empty);
+                if (empty) {
+                    foreach (var item in examples) SnippetRow(target,item);
+                    return;
+                }
+            }
             if (items.Count==0)
             {
-                var none = TextLabel(overview ? "还未发现 AI 客户端窗口" : "没有找到匹配项",13,"#A9BBD1");
+                var none = TextLabel("没有找到匹配项",13,"#A9BBD1");
                 none.Margin = new Thickness(6,24,6,0);
                 none.HorizontalAlignment = HorizontalAlignment.Center;
                 target.Children.Add(none);
@@ -601,7 +658,8 @@ namespace Orbit
                     var icon = new Image { Source=item.Icon,Width=23,Height=23 };
                     RenderOptions.SetBitmapScalingMode(icon,BitmapScalingMode.HighQuality);
                     badge.Child = icon;
-                } else badge.Child = new TextBlock { Text=item.App.Substring(0,1).ToUpperInvariant(),HorizontalAlignment=HorizontalAlignment.Center };
+                } else badge.Child = new TextBlock { Text=item.App.Substring(0,1).ToUpperInvariant(),HorizontalAlignment=HorizontalAlignment.Center,
+                    FontWeight=FontWeights.SemiBold,Foreground=item.Ai=="Codex" || item.Ai=="ChatGPT" ? Ink("#172537") : Ink("#AEDEFF") };
                 line.Children.Add(badge);
                 FrameworkElement arrow = overview ? (FrameworkElement)Symbol("\uE8A7") : pairing ? (FrameworkElement)Symbol("\uE76C") : SplitActions(item);
                 DockPanel.SetDock(arrow,Dock.Right);

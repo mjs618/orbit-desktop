@@ -107,6 +107,12 @@ namespace Orbit
                 scope==3 ? (due>0 ? "有 "+due+" 条提醒到期" : "到时胶囊会提示你") :
                 "近 7 天  ·  Codex"+(archive.HistoryPartial ? "  ·  部分记录" : "");
             foot.ToolTip=storeError ?? "最近七个日期目录，最多 100 个主会话。仅在预览时解码回复。";
+            bool cleared=items.Count==0 && !search && !scanning && (scope==1 || scope==4);
+            UI<StackPanel>("ClearSky").Visibility=ShowIf(cleared);
+            if (cleared) {
+                Txt("ClearTitle").Text=scope==4 ? "暂无待办" : "没有未读结果";
+                return;
+            }
             if (items.Count==0) {
                 string[] blanks={"近 7 天没有会话","没有未读结果","点会话左侧的星标即可收藏","点会话右侧的时钟设置提醒","没有未读结果或到期提醒"};
                 var empty=TextLabel(scanning ? "正在读取本机会话…" : search ? "没有匹配的会话" :
@@ -145,24 +151,27 @@ namespace Orbit
             var name=NameOf(s);
             var row=new Button { Tag=s.Id,Height=63,HorizontalContentAlignment=HorizontalAlignment.Stretch,
                 Padding=new Thickness(4,0,5,0),IsEnabled=valid,ToolTip=valid ? "在 Codex 打开此会话" : "此记录缺少有效会话编号",
-                Background=fresh || ready ? Ink("#1C364E") : Brushes.Transparent,Margin=new Thickness(0,0,0,2) };
+                Background=ready ? Ink("#36323A") : fresh ? Ink("#1B374F") : Brushes.Transparent,Margin=new Thickness(0,0,0,2) };
             ToolTipService.SetShowOnDisabled(row,true);
-            AutomationProperties.SetName(row,name+"，"+s.State);
+            AutomationProperties.SetName(row,name+"，"+(ready ? "提醒到期，" : "")+(fresh ? "新结果" : s.State));
             var line=new DockPanel();
             if (valid) {
                 var star=SessionAction(line,starred ? "\uE735" : "\uE734",name,starred ? "取消收藏" : "收藏",()=>ToggleStar(s,name),true,true);
                 star.Foreground=Ink(starred ? "#85DDFF" : "#8CA6C1");
                 if (ready) {
-                    SessionAction(line,"完成",name,"完成提醒",()=>{reminder=s; SetReminder(null);});
-                    SessionAction(line,"推迟",name,"推迟提醒",()=>ShowReminder(s));
+                    var done=SessionAction(line,"完成",name,"完成提醒",()=>{reminder=s; SetReminder(null);});
+                    done.Background=Ink("#FFCF93"); done.Foreground=Ink("#302337");
+                    SessionAction(line,"推迟",name,"推迟提醒",()=>ShowReminder(s)).Background=Brushes.Transparent;
                 }
                 else {
                     var clock=SessionAction(line,"\uE823",name,scheduled ? "修改提醒" : "稍后提醒",()=>ShowReminder(s),true);
                     clock.Foreground=Ink(scheduled ? "#89DFFF" : "#9BACBE");
                 }
-                if (fresh && !ready) SessionAction(line,"标已读",name,"标为已读",()=>{ Acknowledge(new[]{s}); UpdateInbox(); });
-                if (s.Result!=null && s.State=="本轮结束")
-                    SessionAction(line,"预览",name,"预览",()=>{CloseReminder(); PreviewReply(s,name);});
+                if (fresh && !ready) SessionAction(line,"标已读",name,"标为已读",()=>{ Acknowledge(new[]{s}); UpdateInbox(); }).Background=Brushes.Transparent;
+                if (s.Result!=null && s.State=="本轮结束") {
+                    var preview=SessionAction(line,"预览",name,"预览",()=>{CloseReminder(); PreviewReply(s,name);});
+                    if (fresh && !ready) { preview.Background=Ink("#98E1FF"); preview.Foreground=Ink("#11273D"); }
+                }
             }
             var label=new StackPanel { VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(valid ? 0 : 38,0,6,0) };
             var heading=TextLabel(name,14,"#F0F6FF");
@@ -178,7 +187,7 @@ namespace Orbit
             }
             if (s.Project!=name && s.Project!="本地会话") info+="  ·  "+s.Project;
             if (s.Project==name && valid) info+="  ·  "+s.Id.Substring(s.Id.Length-6);
-            var sub=TextLabel(info,12,fresh || scheduled ? "#92DCFF" : "#A3B9D1");
+            var sub=TextLabel(info,12,ready ? "#FFCF93" : fresh || scheduled ? "#92DCFF" : "#A3B9D1");
             sub.ToolTip=info; sub.Margin=new Thickness(0,4,0,0);
             label.Children.Add(sub); line.Children.Add(label);
             row.Content=line;

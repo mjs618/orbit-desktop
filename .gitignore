@@ -15,6 +15,8 @@
 !/*-test/*.cs
 !/*-test/*.ps1
 !/docs/pending.png
+!/docs/glance.png
+!/docs/dual.png
 !/docs/next-reply.png
 !/docs/reminders.png
 !/docs/snooze.png

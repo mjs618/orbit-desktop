@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -45,6 +46,13 @@ namespace Orbit
             Btn("ShowWeek").Click+=delegate { showWeek=true; DrawWeek(); };
             Btn("ShowQuota").Click+=delegate { showWeek=false; DrawWeek(); };
             Btn("WeekAll").Click+=delegate { OpenDay(null); };
+            Btn("BackToRecent").Click+=delegate { OpenDay(null); };
+            Btn("PulseAction").Click+=delegate {
+                if (due+unread>0) { OpenPending(); return; }
+                if (inbox.RemindUtc.Count>0) { OpenLater(); return; }
+                if (catalog.Any(s=>s.Updated!=DateTime.MinValue)) OpenDay(null);
+                else Page(4);
+            };
             Btn("DayChip").Click+=delegate { ClearDay(); };
             foreach (var b in filters) b.Click+=delegate { ChooseScope(Array.IndexOf(filters,b)); };
             Btn("ActivityReload").Click+=delegate {
@@ -248,6 +256,7 @@ namespace Orbit
         void UpdateInbox(bool render=true)
         {
             var now=DateTime.UtcNow;
+            int priorUnread=unread;
             unread=catalog.Count(NewResult);
             int previous=due;
             due=inbox.RemindUtc.Values.Count(t=>t<=now);
@@ -263,12 +272,40 @@ namespace Orbit
             }
             UI<System.Windows.Shapes.Ellipse>("UnreadDot").Visibility=ShowIf(unread+due>0);
             Txt("SmallCount").Text=due>0 ? due+" 条提醒到期" : unread>0 ? unread+" 条新结果" : Txt("Count").Text+" 个 AI 窗口";
-            Txt("SmallCount").Foreground=unread+due>0 ? Ink("#93EBFF") : Ink("#F2F7FF");
+            Txt("SmallCount").Foreground=due>0 ? Ink("#FFCE8E") : unread>0 ? Ink("#93EBFF") : Ink("#F2F7FF");
+            bool both=due>0 && unread>0;
+            Txt("SmallAlso").Visibility=ShowIf(both);
+            Txt("SmallAlso").Text=both ? unread+" 条新结果" : "";
+            UI<StackPanel>("SmallMeter").Visibility=ShowIf(!both);
+            AutomationProperties.SetName(Btn("Pill"),"展开 Orbit，"+Txt("SmallCount").Text+(both ? "，"+Txt("SmallAlso").Text : ""));
+            DrawPulse(next);
+            if (due>previous || unread>priorUnread) Greet(compact ? "MiniCompanion" : "Companion");
             DrawTray();
             QueueResults();
             DrawWeek();
             if (reply!=null) { LoadTitles(); RefreshNextReply(); }
-            if (render && page==3 && reply==null && !compact) RenderSessions();
+            if ((render || due!=previous || unread!=priorUnread) && page==3 && reply==null && !compact) RenderSessions();
+        }
+
+        void DrawPulse(DateTime next)
+        {
+            string title,detail;
+            if (due+unread>0) {
+                title=catalog.Count(IsPending)+" 个会话待处理";
+                detail=due>0 && unread>0 ? due+" 条到期  ·  "+unread+" 条未读" : due>0 ? "查看到期提醒" : "查看未读结果";
+            } else if (next!=default(DateTime)) {
+                title=When(next.ToLocalTime())+" 提醒你";
+                detail="管理稍后提醒";
+            } else if (catalog.Any(s=>s.Updated!=DateTime.MinValue)) {
+                title="暂无待办";
+                detail="回顾最近的会话";
+            } else {
+                title="从一句提示词开始";
+                detail="浏览常用语";
+            }
+            Txt("PulseTitle").Text=title;
+            Txt("PulseDetail").Text=detail;
+            AutomationProperties.SetName(Btn("PulseAction"),title+"，"+detail);
         }
 
         void RebuildCatalog()

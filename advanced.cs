@@ -102,6 +102,8 @@ partial class Probe
             await Click("Home");await Click("Library");
             await Click("Fold");await Click("Pill");await Task.Delay(250);
             Check(body.IsVisible && body.Text==original && !File.Exists(dat),"unsaved draft survives tab switch and folding");
+            await Click("Fold");await Click("PillHome");await Click("Library");
+            Check(body.IsVisible && body.Text==original && !File.Exists(dat),"planet shortcut preserves draft without saving");
             Snap("editor");
             await Click("SaveText");
             Check(File.Exists(dat) && Rows("SnippetRows").Count(b=>b.Tag!=null)==1,"saved one custom snippet");
