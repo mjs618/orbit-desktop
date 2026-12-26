@@ -229,29 +229,47 @@ namespace Orbit
         {
             reminder=null;
             UI<Border>("RemindPanel").Visibility=Visibility.Collapsed;
+            Txt("RemindName").Text="";
+            Box("RemindMinutes").Clear();
         }
         void ShowReminder(SessionItem item)
         {
             if (reminder!=null && reminder.Id==item.Id) { CloseReminder(); return; }
+            var panel=UI<Border>("RemindPanel");
+            var host=UI<Grid>(reply==null ? "SessionPanel" : "ReplyPanel");
+            if (panel.Parent!=host) {
+                ((Grid)panel.Parent).Children.Remove(panel);
+                host.Children.Add(panel);
+            }
+            UI<Border>("Toast").Visibility=Visibility.Collapsed;
             reminder=item;
             DateTime when;
             bool overdue=inbox.RemindUtc.TryGetValue(item.Id,out when) && when<=DateTime.UtcNow;
             Txt("RemindName").Text=(overdue ? "再次提醒 · " : "提醒我看 · ")+NameOf(item);
             Box("RemindMinutes").Clear();
             Btn("RemindCancel").Visibility=ShowIf(inbox.RemindUtc.ContainsKey(item.Id));
-            UI<Border>("RemindPanel").Visibility=Visibility.Visible;
+            panel.Visibility=Visibility.Visible;
+        }
+        void CompleteReminder(SessionItem item)
+        {
+            if (DueTime(item)!=DateTime.MaxValue) SaveReminder(item,null);
         }
         void SetReminder(DateTime? time)
         {
-            var target=reminder;
+            SaveReminder(reminder,time);
+        }
+        void SaveReminder(SessionItem target,DateTime? time)
+        {
             if (target==null) return;
             if (!ChangeInbox(state=>{
                 if (time.HasValue) state.RemindUtc[target.Id]=time.Value.ToUniversalTime();
                 else state.RemindUtc.Remove(target.Id);
             })) return;
-            CloseReminder();
+            if (reminder!=null && reminder.Id==target.Id) CloseReminder();
             UpdateInbox();
-            if (storeError==null) Notify(time.HasValue ? "将在 "+When(time.Value.ToLocalTime())+" 提醒你" : "提醒已移除");
+            if (storeError!=null) return;
+            if (reply==null) Notify(time.HasValue ? "将在 "+When(time.Value.ToLocalTime())+" 提醒你" : "提醒已移除");
+            else UI<Border>("Toast").Visibility=Visibility.Collapsed;
         }
         void UpdateInbox(bool render=true)
         {
@@ -262,7 +280,8 @@ namespace Orbit
             due=inbox.RemindUtc.Values.Count(t=>t<=now);
             if (due>previous) {
                 if (!IsVisible) showTrayNotice("Orbit 会话提醒",unread>0 ? "有会话到提醒时间了，点击查看待办。" : "有会话到提醒时间了，打开“稍后”查看。");
-                else if (!compact) Notify("有会话到提醒时间了，点“稍后”查看");
+                else if (!compact && (reply==null || !UI<Border>("ReadBar").IsVisible || due>1 || DueTime(reply)==DateTime.MaxValue))
+                    Notify("有会话到提醒时间了，点“稍后”查看");
             }
             alarm.Stop();
             var next=inbox.RemindUtc.Values.Where(t=>t>now).OrderBy(t=>t).FirstOrDefault();
@@ -283,7 +302,7 @@ namespace Orbit
             DrawTray();
             QueueResults();
             DrawWeek();
-            if (reply!=null) { LoadTitles(); RefreshNextReply(); }
+            if (reply!=null) { LoadTitles(); RefreshNextReply(); RefreshReplyActions(); }
             if ((render || due!=previous || unread!=priorUnread) && page==3 && reply==null && !compact) RenderSessions();
         }
 

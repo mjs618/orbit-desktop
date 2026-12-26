@@ -330,7 +330,7 @@
                       </Style>
                     </TextBlock.Style>
                   </TextBlock>
-                  <TextBox Name="RemindMinutes" Style="{StaticResource Field}" AutomationProperties.Name="自定义 1 到 1440 分钟后提醒" ToolTip="输入 1 到 1440 的整数，回车保存"/>
+                  <TextBox Name="RemindMinutes" Style="{StaticResource Field}" IsUndoEnabled="False" AutomationProperties.Name="自定义 1 到 1440 分钟后提醒" ToolTip="输入 1 到 1440 的整数，回车保存"/>
                 </Grid>
               </DockPanel>
             </Border>
@@ -352,18 +352,21 @@
       </Border>
     </Grid>
     <Grid Name="ReplyPanel" Grid.Row="2" Visibility="Collapsed" Margin="4,4,4,3">
-      <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="50"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="50"/></Grid.RowDefinitions>
       <DockPanel>
         <Button Name="ReplyBack" Style="{StaticResource Symbol}" Content="&#xE72B;" ToolTip="返回会话  Esc" AutomationProperties.Name="返回会话"/>
         <Button Name="ReplyNext" DockPanel.Dock="Right" Style="{StaticResource Action}" Content="下一条未读" Height="32" Padding="11,0"
                 Visibility="Collapsed" Margin="6,0,0,0" ToolTip="预览当前筛选中的下一条未读回复"/>
         <StackPanel Margin="7,0,4,0" VerticalAlignment="Center">
           <TextBlock Name="ReplyName" FontWeight="SemiBold" FontSize="15"/>
-          <TextBlock Name="ReplyStamp" Margin="0,3,0,0" Foreground="{StaticResource Muted}" FontSize="12"/>
+          <DockPanel Margin="0,3,0,0">
+            <TextBlock Name="ReplyStamp" Foreground="{StaticResource Muted}" FontSize="12"/>
+            <TextBlock Name="ReadInfo" Margin="7,0,0,0" Foreground="#B9D4ED" FontSize="12"/>
+          </DockPanel>
         </StackPanel>
       </DockPanel>
       <Grid Name="ReadTools" Grid.Row="1" Height="40" Visibility="Collapsed">
-        <Border Background="#79324C69" CornerRadius="10" Name="ReadBar" Padding="11,2,4,2">
+        <Border Background="#79324C69" CornerRadius="10" Name="ReadBar" Padding="4,2">
           <DockPanel>
             <Button Name="ReplyFind" DockPanel.Dock="Right" Padding="9,0" ToolTip="在这条回复中查找  Ctrl + F" AutomationProperties.Name="在回复中查找">
               <StackPanel Orientation="Horizontal">
@@ -377,7 +380,22 @@
                 <TextBlock Name="SizeLabel" Text="大字" FontSize="12.5"/>
               </StackPanel>
             </Button>
-            <TextBlock Name="ReadInfo" FontSize="12" Foreground="#B9D4ED"/>
+            <StackPanel Orientation="Horizontal">
+              <Button Name="ReplyStar" Padding="8,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Name="StarGlyph" Style="{StaticResource Glyph}"/>
+                  <TextBlock Name="StarLabel" FontSize="12.5"/>
+                </StackPanel>
+              </Button>
+              <Button Name="ReplyRemind" Padding="8,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Style="{StaticResource Glyph}" Text="&#xE823;"/>
+                  <TextBlock Name="ReminderLabel" FontSize="12.5"/>
+                </StackPanel>
+              </Button>
+              <Button Name="ReplyDone" Content="完成" Visibility="Collapsed" ToolTip="完成提醒" AutomationProperties.Name="完成提醒"
+                      Height="30" Padding="10,0" Background="#FFCF93" Foreground="#302337" FontSize="12.5"/>
+            </StackPanel>
           </DockPanel>
         </Border>
         <Border Name="FindBar" Visibility="Collapsed" Background="#101C2B" BorderBrush="#467FA0" BorderThickness="1" CornerRadius="10" Padding="10,0,3,0">
@@ -405,7 +423,7 @@
       <Border Grid.Row="2" VerticalAlignment="Bottom" Height="2" Background="#24354A" IsHitTestVisible="False">
         <Border Name="ReadProgress" Background="{StaticResource Blue}" CornerRadius="1" RenderTransformOrigin="0,.5"/>
       </Border>
-      <DockPanel Grid.Row="3" LastChildFill="False" Margin="0,8,0,0">
+      <DockPanel Grid.Row="4" LastChildFill="False" Margin="0,8,0,0">
         <Button Name="ReplyVisit" Content="在 Codex 打开" Padding="6,0" Foreground="#B7D4ED"/>
         <Button Name="ReplyCopy" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="复制全文"/>
         <Button Name="ReplySave" DockPanel.Dock="Right" Style="{StaticResource Action}" Content="存为常用语" Margin="0,0,8,0" ToolTip="先编辑，点击保存后才会写入本机"/>

@@ -26,6 +26,8 @@ Invoke-OrbitCheck WindowTest WindowList.cs,win-test\Test.cs,win-test\ReadBench.c
 if ($LASTEXITCODE) {throw 'daily workflow failed'}
 .\Probe.exe reading
 if ($LASTEXITCODE) {throw 'reply reading failed'}
+.\Probe.exe review
+if ($LASTEXITCODE) {throw 'in-reader reminders failed'}
 .\Probe.exe continuity
 if ($LASTEXITCODE) {throw 'continuity failed'}
 .\Probe.exe background

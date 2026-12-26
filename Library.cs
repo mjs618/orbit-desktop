@@ -49,6 +49,9 @@ namespace Orbit
                 else RefreshNextReply();
             };
             Btn("ReplyBack").Click+=delegate { CloseReply(); };
+            Btn("ReplyStar").Click+=delegate { ToggleStar(reply,Txt("ReplyName").Text); };
+            Btn("ReplyRemind").Click+=delegate { ShowReminder(reply); };
+            Btn("ReplyDone").Click+=delegate { CompleteReminder(reply); };
             var body=Box("ReplyText");
             body.SelectionChanged+=delegate { SelectionActions(); DrawMatch(); };
             body.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((sender,e)=>{
@@ -89,7 +92,7 @@ namespace Orbit
             var body=Box("ReplyText");
             bool selected=body.SelectionLength>0;
             int length=selected ? body.SelectionLength : body.Text.Length;
-            Txt("ReadInfo").Text=length>16000 ? (selected ? "最多摘录 16000 个字符" : "选取片段可存为常用语") : (selected ? "已选 " : "共 ")+length+" 个字符";
+            Txt("ReadInfo").Text="·   "+(length>16000 ? (selected ? "最多摘录 16000 个字符" : "选取片段可存为常用语") : (selected ? "已选 " : "共 ")+length+" 个字符");
             Btn("ReplyCopy").Content=selected ? "复制所选" : "复制全文";
             Btn("ReplySave").Content=selected ? "摘录选段" : "存为常用语";
             bool miss=!selected && Box("ReplyQuery").Text.Length>0 && matches.Count==0;
@@ -98,6 +101,7 @@ namespace Orbit
         }
         void StartFind()
         {
+            CloseReminder();
             var body=Box("ReplyText");
             var input=Box("ReplyQuery");
             UI<Border>("ReadBar").Visibility=Visibility.Collapsed;
@@ -114,7 +118,7 @@ namespace Orbit
         }
         bool ReaderKey(Key key,ModifierKeys modifiers)
         {
-            if (!UI<Grid>("ReadTools").IsVisible) return false;
+            if (reminder!=null || !UI<Grid>("ReadTools").IsVisible) return false;
             bool finding=UI<Border>("FindBar").IsVisible;
             if (key==Key.F && modifiers==ModifierKeys.Control) { StartFind(); return true; }
             if (key==Key.Escape && finding) { EndFind(); Box("ReplyText").Focus(); return true; }
@@ -298,15 +302,38 @@ namespace Orbit
         {
             Btn("ReplyNext").Visibility=ShowIf(NextUnreadReply()!=null);
         }
+        void RefreshReplyActions()
+        {
+            if (!Btn("ReplyCopy").IsVisible) return;
+            bool starred=inbox.Stars.ContainsKey(reply.Id);
+            Txt("StarGlyph").Text=starred ? "\uE735" : "\uE734";
+            Txt("StarLabel").Text=starred ? "已收藏" : "收藏";
+            var star=Btn("ReplyStar");
+            star.Foreground=Ink(starred ? "#8FE4FF" : "#ECF5FF");
+            star.ToolTip=starred ? "取消收藏" : "收藏会话";
+            AutomationProperties.SetName(star,(string)star.ToolTip);
+
+            DateTime utc;
+            bool scheduled=inbox.RemindUtc.TryGetValue(reply.Id,out utc);
+            bool ready=scheduled && utc<=DateTime.UtcNow;
+            var clock=Btn("ReplyRemind");
+            clock.Foreground=Ink(ready ? "#FFCF93" : scheduled ? "#8FE4FF" : "#ECF5FF");
+            Txt("ReminderLabel").Text=ready ? "到期 · 推迟" : scheduled ? When(utc.ToLocalTime()) : "提醒";
+            clock.ToolTip=scheduled ? (ready ? "推迟提醒" : "修改或取消提醒")+" · "+utc.ToLocalTime().ToString("M/d HH:mm") : "稍后提醒";
+            AutomationProperties.SetName(clock,(string)clock.ToolTip);
+            Btn("ReplyDone").Visibility=ShowIf(ready);
+        }
         async void PreviewReply(SessionItem item,string title)
         {
+            CloseReminder();
             EndFind();
             reply=item;
             UI<Grid>("SessionPanel").Visibility=Visibility.Collapsed;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Visible;
             Txt("ReplyName").Text=title;
             Txt("ReplyName").ToolTip=title;
-            Txt("ReplyStamp").Text="Codex   ·   "+item.Completed.Value.ToString("M 月 d 日  HH:mm")+" 完成";
+            Txt("ReplyStamp").Text=When(item.Completed.Value)+" 完成";
+            Txt("ReadInfo").Text="";
             var box=Box("ReplyText");
             UI<Grid>("ReadTools").Visibility=Visibility.Collapsed;
             Btn("ReplyNext").Visibility=Btn("ReplySave").Visibility=Btn("ReplyCopy").Visibility=Visibility.Collapsed;
@@ -327,10 +354,14 @@ namespace Orbit
         void CloseReply()
         {
             if (reply==null) return;
+            CloseReminder();
             reply=null;
             EndFind();
             UI<Grid>("ReadTools").Visibility=Visibility.Collapsed;
             Txt("ReadInfo").Text="";
+            Txt("ReminderLabel").Text="";
+            Btn("ReplyRemind").ToolTip=null;
+            AutomationProperties.SetName(Btn("ReplyRemind"),"");
             Box("ReplyText").Clear();
             Txt("ReplyName").Text="";
             Txt("ReplyStamp").Text="";

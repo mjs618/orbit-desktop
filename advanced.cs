@@ -33,6 +33,99 @@ partial class Probe
         await Wait(()=>Get<TextBlock>("SmallCount").Text.Length>0,"native panel ready");
         await Click("Pin");
     }
+    static async Task Review()
+    {
+        var dir=Environment.GetEnvironmentVariable("CODEX_HOME");
+        var bar=Bar();
+        Directory.CreateDirectory(Path.Combine(dir,"sessions"));
+        try {
+            await OpenFixture(dir);
+            var a=Record(dir,"周末骑行路线",DateTimeOffset.Now,"task_complete");
+            var file=Directory.GetFiles(dir,"rollout-*"+a+".jsonl",SearchOption.AllDirectories).Single();
+            string route="沿河绿道  ·  全程约 18 公里\\n\\n09:00   在图书馆南门集合\\n09:20   沿东岸绿道向北骑行\\n10:10   在湖心公园休息，补充饮用水\\n11:30   从西岸返回图书馆\\n\\n出发前\\n• 检查刹车和胎压，带好头盔\\n• 确认天气和绿道开放情况";
+            File.WriteAllText(file,File.ReadAllText(file).Replace("这是独立样本的回复。\\n可从收藏或历史会话中重新查看。",route));
+            var b=Record(dir,"整理读书笔记",DateTimeOffset.Now,"task_complete");
+            Call("Refresh");
+            await Wait(()=>Get<TextBlock>("SmallCount").Text=="2 条新结果","two unread for review");
+            await Click("Activity"); await Click("PendingTab");
+            await Wait(()=>Rows("SessionRows").Length==2,"pending list ready");
+            await Click(FindChild(Rows("SessionRows").Single(r=>Equals(r.Tag,a)),"预览"));
+            await Wait(()=>Get<Button>("ReplyStar").IsVisible && Get<Button>("ReplyNext").IsVisible,"actions available on successful preview");
+            var body=Get<TextBox>("ReplyText");
+            var minutes=Get<TextBox>("RemindMinutes");
+            body.Select(0,4);
+            await Click("ReplyStar"); await Click("ReplyRemind");
+            minutes.Text="25";
+            w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(w),Environment.TickCount,Key.Escape){RoutedEvent=Keyboard.KeyDownEvent});
+            Check(body.IsVisible && !minutes.IsVisible && !minutes.CanUndo && minutes.Text=="","escape dismisses only the reminder");
+            await Click("ReplyRemind"); await Click("RemindNext");
+            Check(Get<TextBlock>("ReminderLabel").Text=="明天 09:00" && Get<TextBlock>("StarLabel").Text=="已收藏","star and schedule from reply");
+            Check(body.SelectedText=="沿河绿道" && Get<TextBlock>("SmallCount").Text=="1 条新结果","review preserves selection and other unread");
+            body.Select(0,0);
+            Snap("followup");
+            w.Close(); w=null;
+            await OpenFixture(dir); await Click("Activity"); await Click("LaterTab");
+            await Wait(()=>Rows("SessionRows").Length==1 && Equals(Rows("SessionRows")[0].Tag,a),"reminder survives restart");
+            await Click(FindChild(Rows("SessionRows")[0],"修改提醒"));
+            Check(Get<TextBox>("RemindMinutes").IsVisible,"same editor on session row");
+            await Click("RemindClose");
+            await Click(FindChild(Rows("SessionRows")[0],"预览"));
+            await Wait(()=>Get<Button>("ReplyRemind").IsVisible,"reminder reopened in reader");
+            Check(Get<TextBlock>("StarLabel").Text=="已收藏" && Get<TextBlock>("ReminderLabel").Text=="明天 09:00","reader restores star and due time");
+            await Click("ReplyRemind");
+            Snap("reply-reminder");
+            w.Height=480; w.UpdateLayout();
+            var submit=Get<Button>("RemindCustom");
+            Check(submit.TranslatePoint(new Point(0,submit.ActualHeight),w).Y<=w.ActualHeight && Get<TextBox>("ReplyText").ActualHeight>24,"short window fits editor and reply");
+            w.Height=632;
+            Call("SetReminder",DateTime.UtcNow.AddMilliseconds(350));
+            await Wait(()=>Get<Button>("ReplyDone").IsVisible,"due while reading");
+            Snap("reply-due");
+            await Click("ReplyRemind"); await Click("RemindSoon");
+            Check(!Get<Button>("ReplyDone").IsVisible && Get<TextBlock>("ReminderLabel").Text!="提醒","snooze in place");
+            await Click("ReplyRemind"); await Click("RemindCancel");
+            Check(Get<TextBlock>("ReminderLabel").Text=="提醒","cancel scheduled reminder");
+            await Click("ReplyBack"); await Click("StarTab");
+            await Click(FindChild(Rows("SessionRows").Single(),"稍后提醒"));
+            Check(Get<TextBox>("RemindMinutes").IsVisible,"editor returns to list");
+            await Click(FindChild(Rows("SessionRows").Single(),"预览"));
+            await Wait(()=>Get<Button>("ReplyRemind").IsVisible,"return to starred reply");
+            await Click("ReplyRemind");
+            Call("SetReminder",DateTime.UtcNow.AddMilliseconds(400));
+            await Click("ReplyFind");
+            await Wait(()=>Get<Border>("Toast").IsVisible && Get<TextBlock>("Message").Text.Contains("到提醒时间"),"due notice during search");
+            await Click("EndFind");
+            Check(Get<Button>("ReplyDone").IsVisible,"second due reminder");
+            Record(dir,"周末骑行路线",DateTimeOffset.Now,"task_complete",a);
+            Call("Refresh");
+            await Wait(()=>Get<Button>("ReplyNext").IsVisible,"new round on same thread");
+            await Click("ReplyDone");
+            Check(Get<TextBlock>("SmallCount").Text=="2 条新结果" && Get<TextBox>("ReplyText").Text.Contains("沿河绿道"),"complete leaves newer round unread");
+            await Click("ReplyRemind");
+            minutes=Get<TextBox>("RemindMinutes");
+            minutes.Text="33";
+            await Click("ReplyNext");
+            await Wait(()=>Get<TextBox>("ReplyText").Text.Contains("独立样本"),"next opens new round");
+            Check(!minutes.IsVisible && minutes.Text=="" && Get<TextBlock>("RemindName").Text=="","switch drops unsaved reminder");
+            await Click("ReplyStar"); await Click("ReplyBack");
+            Check(Rows("SessionRows").Length==0,"unstar removes from filtered list");
+            await Click("PendingTab");
+            Check(Equals(Rows("SessionRows").Single().Tag,b),"only unrelated thread remains pending");
+            await Click("AllTab");
+            await Click(FindChild(Rows("SessionRows").Single(r=>Equals(r.Tag,a)),"稍后提醒"));
+            Call("SetReminder",DateTime.UtcNow.AddMilliseconds(200));
+            await Wait(()=>Get<TextBlock>("SmallCount").Text=="1 条提醒到期","list reminder due");
+            await Click(FindChild(Rows("SessionRows").Single(r=>Equals(r.Tag,b)),"稍后提醒"));
+            minutes.Text="25";
+            var store=Directory.GetFiles(dir,"inbox-*.dat").Single();
+            using (File.Open(store,FileMode.Open,FileAccess.Read,FileShare.None))
+                await Click(FindChild(Rows("SessionRows").Single(r=>Equals(r.Tag,a)),"完成提醒"));
+            Check(Get<TextBlock>("Message").Text.Contains("无法保存") && minutes.Text=="25","failed completion keeps different draft");
+            await Click("RemindCustom"); await Click("LaterTab");
+            Check(Rows("SessionRows").Length==2 && Equals(Rows("SessionRows")[1].Tag,b),"retry schedules the original editing target");
+            Check(Bar()==bar,"review leaves taskbar untouched");
+        } finally { if(w!=null) w.Close(); }
+    }
     static async Task Reading()
     {
         var dir=Environment.GetEnvironmentVariable("CODEX_HOME");
@@ -86,6 +179,8 @@ partial class Probe
             body.ScrollToVerticalOffset(body.ExtentHeight*.5);
             await Task.Delay(130);
             int anchor=body.GetCharacterIndexFromPoint(new Point(6,4),true);
+            await Click("ReplyRemind"); await Click("RemindHour");
+            Check(anchor==body.GetCharacterIndexFromPoint(new Point(6,4),true),"schedule keeps long reply scroll position");
             await Click("ReplySize");
             var after=body.GetRectFromCharacterIndex(anchor);
             Check(anchor>0 && after.Top>=-24 && after.Top<=24,"type size preserves reading position");
@@ -258,7 +353,7 @@ partial class Probe
             await Wait(()=>Get<Button>("ReplyNext").IsVisible && Get<TextBlock>("SmallCount").Text=="2 条新结果","next candidate with unavailable body");
             await Click("ReplyNext");
             await Wait(()=>Get<TextBlock>("ReplyName").Text=="交付异常样本" && !Get<TextBox>("ReplyText").Text.Contains("正在读取"),"failed preview settled");
-            Check(!Get<Button>("ReplyCopy").IsVisible && Get<TextBlock>("SmallCount").Text=="2 条新结果","failed preview leaves result unread");
+            Check(!Get<Button>("ReplyCopy").IsVisible && !Get<Button>("ReplyRemind").IsVisible && Get<TextBlock>("SmallCount").Text=="2 条新结果","failed preview leaves result unread and actions hidden");
             Check(Bar()==bar,"taskbar intact after all daily operations");
         } finally {
             if (w!=null) {

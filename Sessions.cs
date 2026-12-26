@@ -159,7 +159,7 @@ namespace Orbit
                 var star=SessionAction(line,starred ? "\uE735" : "\uE734",name,starred ? "取消收藏" : "收藏",()=>ToggleStar(s,name),true,true);
                 star.Foreground=Ink(starred ? "#85DDFF" : "#8CA6C1");
                 if (ready) {
-                    var done=SessionAction(line,"完成",name,"完成提醒",()=>{reminder=s; SetReminder(null);});
+                    var done=SessionAction(line,"完成",name,"完成提醒",()=>CompleteReminder(s));
                     done.Background=Ink("#FFCF93"); done.Foreground=Ink("#302337");
                     SessionAction(line,"推迟",name,"推迟提醒",()=>ShowReminder(s)).Background=Brushes.Transparent;
                 }
@@ -169,7 +169,7 @@ namespace Orbit
                 }
                 if (fresh && !ready) SessionAction(line,"标已读",name,"标为已读",()=>{ Acknowledge(new[]{s}); UpdateInbox(); }).Background=Brushes.Transparent;
                 if (s.Result!=null && s.State=="本轮结束") {
-                    var preview=SessionAction(line,"预览",name,"预览",()=>{CloseReminder(); PreviewReply(s,name);});
+                    var preview=SessionAction(line,"预览",name,"预览",()=>PreviewReply(s,name));
                     if (fresh && !ready) { preview.Background=Ink("#98E1FF"); preview.Foreground=Ink("#11273D"); }
                 }
             }

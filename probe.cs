@@ -318,6 +318,7 @@ partial class Probe
         string mode=args.Length==0 ? "view" : args[0];
         if(mode=="glance") await Glance();
         else if(mode=="reading") await Reading();
+        else if(mode=="review") await Review();
         else if(mode=="background") await Background();
         else if(mode=="continuity") await Continuity();
         else if(mode=="daily") await Daily();
