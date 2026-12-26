@@ -26,6 +26,8 @@ Invoke-OrbitCheck WindowTest WindowList.cs,win-test\Test.cs,win-test\ReadBench.c
 if ($LASTEXITCODE) {throw 'daily workflow failed'}
 .\Probe.exe continuity
 if ($LASTEXITCODE) {throw 'continuity failed'}
+.\Probe.exe background
+if ($LASTEXITCODE) {throw 'background workflow failed'}
 .\Probe.exe layout
 if ($LASTEXITCODE) {throw 'layout failed'}
 .\latency.ps1

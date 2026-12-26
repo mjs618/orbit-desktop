@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Forms=System.Windows.Forms;
 
 namespace Orbit
 {
@@ -28,10 +29,19 @@ namespace Orbit
         int unread,due,scope,showCount=16;
         bool scanning,rescan,loadingTitles,storeStale;
         Button[] filters;
+        readonly Forms.ToolStripMenuItem pendingItem=new Forms.ToolStripMenuItem("待办");
+        readonly Forms.ToolStripMenuItem stopItem=new Forms.ToolStripMenuItem("停止后台跟进") { Visible=false };
+        readonly DispatcherTimer batch=new DispatcherTimer();
+        readonly HashSet<string> announced=new HashSet<string>();
+        Action<string,string> showTrayNotice;
+        DateTime followSince,lastBalloon;
+        bool following;
 
         void WireInbox()
         {
-            filters=new[]{Btn("AllTab"),Btn("UnreadTab"),Btn("StarTab"),Btn("LaterTab")};
+            filters=new[]{Btn("AllTab"),Btn("UnreadTab"),Btn("StarTab"),Btn("LaterTab"),Btn("PendingTab")};
+            Btn("Follow").Click+=delegate { FollowResults(); };
+            batch.Tick+=delegate { FlushResults(); };
             Btn("ShowWeek").Click+=delegate { showWeek=true; DrawWeek(); };
             Btn("ShowQuota").Click+=delegate { showWeek=false; DrawWeek(); };
             Btn("WeekAll").Click+=delegate { OpenDay(null); };
@@ -78,14 +88,64 @@ namespace Orbit
             SetReminder(DateTime.UtcNow.AddMinutes(minutes));
         }
 
-        void OpenLater()
+        void OpenLater() { OpenScope(3); }
+        void OpenPending() { OpenScope(4); }
+        void OpenScope(int index)
         {
             if (closing) return;
             Open();
             Box("SessionQuery").Clear();
             dayFilter=null;
-            scope=3;
+            scope=index;
             Page(3);
+        }
+
+        void FollowResults()
+        {
+            if (closing || !IsVisible) return;
+            followSince=DateTime.UtcNow;
+            following=true;
+            stopItem.Visible=true;
+            Fold(); Hide();
+            Fetch(false);
+        }
+        void StopFollowing()
+        {
+            if (!following) return;
+            following=false;
+            batch.Stop();
+            stopItem.Visible=false;
+            announced.Clear();
+            lastBalloon=DateTime.MinValue;
+            DrawTray();
+        }
+        bool NeedsNotice(SessionItem s)
+        {
+            return NewResult(s) && s.Completed.Value.ToUniversalTime()>followSince && !announced.Contains(Receipt(s));
+        }
+        void QueueResults()
+        {
+            if (!following || IsVisible || batch.IsEnabled || !catalog.Any(NeedsNotice)) return;
+            double remaining=8000-(DateTime.UtcNow-lastBalloon).TotalMilliseconds;
+            batch.Interval=TimeSpan.FromMilliseconds(Math.Max(1250,Math.Min(8000,remaining)));
+            batch.Start();
+        }
+        void FlushResults()
+        {
+            batch.Stop();
+            if (closing || !following || IsVisible) return;
+            // Recheck when the batch closes. A new round can supersede an earlier completion.
+            var items=catalog.Where(NeedsNotice).ToList();
+            if (items.Count==0) return;
+            foreach (var s in items) announced.Add(Receipt(s));
+            lastBalloon=DateTime.UtcNow;
+            showTrayNotice("Orbit 新结果",items.Count+" 条新结果，点击查看待办。");
+        }
+        void DrawTray()
+        {
+            tray.Text=(following ? "Orbit · 后台跟进中" : Title)+(due+unread==0 ? "" : " · "+due+" 条到期提醒，"+unread+" 条新结果");
+            pendingItem.Text="待办 · "+catalog.Count(IsPending);
+            laterItem.Text="稍后提醒"+(due>0 ? " · "+due+" 条到期" : inbox.RemindUtc.Count>0 ? " · "+inbox.RemindUtc.Count+" 条" : "");
         }
 
         void StartInbox()
@@ -192,7 +252,7 @@ namespace Orbit
             int previous=due;
             due=inbox.RemindUtc.Values.Count(t=>t<=now);
             if (due>previous) {
-                if (!IsVisible) tray.ShowBalloonTip(5000,"Orbit 会话提醒","有会话到提醒时间了，打开“稍后”查看。",System.Windows.Forms.ToolTipIcon.Info);
+                if (!IsVisible) showTrayNotice("Orbit 会话提醒",unread>0 ? "有会话到提醒时间了，点击查看待办。" : "有会话到提醒时间了，打开“稍后”查看。");
                 else if (!compact) Notify("有会话到提醒时间了，点“稍后”查看");
             }
             alarm.Stop();
@@ -204,9 +264,10 @@ namespace Orbit
             UI<System.Windows.Shapes.Ellipse>("UnreadDot").Visibility=ShowIf(unread+due>0);
             Txt("SmallCount").Text=due>0 ? due+" 条提醒到期" : unread>0 ? unread+" 条新结果" : Txt("Count").Text+" 个 AI 窗口";
             Txt("SmallCount").Foreground=unread+due>0 ? Ink("#93EBFF") : Ink("#F2F7FF");
-            tray.Text=unread+due==0 ? Title : "Orbit · "+due+" 条到期提醒，"+unread+" 条新结果";
-            laterItem.Text="稍后提醒"+(due>0 ? " · "+due+" 条到期" : inbox.RemindUtc.Count>0 ? " · "+inbox.RemindUtc.Count+" 条" : "");
+            DrawTray();
+            QueueResults();
             DrawWeek();
+            if (reply!=null) { LoadTitles(); RefreshNextReply(); }
             if (render && page==3 && reply==null && !compact) RenderSessions();
         }
 
@@ -269,6 +330,7 @@ namespace Orbit
                 loadingTitles=false;
                 if (!closing && !compact && home==inboxHome) {
                     if (page==3 && reply==null) RenderSessions();
+                    else if (page==3) RefreshNextReply();
                     else if (page==1 && query.Text.Length>0) Filter(true);
                 }
             }

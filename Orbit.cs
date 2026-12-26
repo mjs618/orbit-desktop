@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.6.0.0")]
+[assembly: AssemblyVersion("0.7.0.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -113,7 +113,8 @@ namespace Orbit
             };
             menu.Items.Add(hotkey);
             AddAction("移回顶部中央", delegate { Center(); RememberPosition(); });
-            AddAction("隐藏到托盘", delegate { StopWatching(); Fold(); Hide(); });
+            AddAction("后台跟进新结果", FollowResults);
+            AddAction("隐藏到托盘", delegate { StopFollowing(); StopWatching(); Fold(); Hide(); });
             menu.Items.Add(new Separator());
             AddAction("退出 Orbit", Close);
             MouseRightButtonUp += (s,e) => { if (!(e.OriginalSource is TextBox) && !query.IsMouseOver && !Box("TextContent").IsMouseOver && !Box("TextTitle").IsMouseOver && !Box("ReplyText").IsMouseOver && !Box("SessionQuery").IsMouseOver) Popup(null); };
@@ -175,16 +176,24 @@ namespace Orbit
                 e.Handled = true;
             };
             tray = new Forms.NotifyIcon { Text = Title, Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location) };
+            showTrayNotice=(title,text)=>tray.ShowBalloonTip(5000,title,text,Forms.ToolTipIcon.Info);
             var actions = new Forms.ContextMenuStrip();
             actions.Items.Add("打开 Orbit", null, delegate { Open(); });
+            pendingItem.Click+=delegate { OpenPending(); };
+            actions.Items.Add(pendingItem);
             laterItem.Click+=delegate { OpenLater(); };
             actions.Items.Add(laterItem);
+            stopItem.Click+=delegate { if (!IsVisible) { StopFollowing(); StopWatching(); } };
+            actions.Items.Add(stopItem);
             actions.Items.Add("移回顶部中央", null, delegate { Open(); Center(); RememberPosition(); });
             actions.Items.Add("退出 Orbit", null, delegate { Close(); });
             tray.ContextMenuStrip = actions;
-            tray.BalloonTipClicked += delegate { OpenLater(); };
+            tray.BalloonTipClicked += delegate { if(due>0 && unread==0) OpenLater(); else OpenPending(); };
             tray.MouseClick += (s,e) => { if (e.Button == Forms.MouseButtons.Left) Open(); };
-            refresh.Tick += delegate { if (IsVisible) Refresh(); };
+            refresh.Tick += delegate {
+                if (IsVisible) Refresh();
+                else if (following && (watcher==null || DateTime.UtcNow-lastPulse>=TimeSpan.FromSeconds(55))) Fetch(false);
+            };
             notice.Tick += delegate { notice.Stop(); UI<Border>("Toast").Visibility = Visibility.Collapsed; };
             Deactivated += delegate {
                 if (IsVisible && !closing && !dialog && !menu.IsOpen && !pinned) Fold();
@@ -200,7 +209,7 @@ namespace Orbit
                 if (!e.Cancel) { closing=true; if (shortcut) SetShortcut(false); }
             };
             Closed += delegate {
-                refresh.Stop(); notice.Stop(); alarm.Stop(); StopWatching(); ClearUnused();
+                refresh.Stop(); notice.Stop(); alarm.Stop(); StopFollowing(); StopWatching(); ClearUnused();
                 tray.Visible = false;
                 actions.Dispose(); tray.Icon.Dispose(); tray.Dispose();
             };
@@ -211,7 +220,7 @@ namespace Orbit
             FileRows();
             Loaded += delegate {
                 tray.Visible = true;
-                pulse.Tick+=delegate { pulse.Stop(); if (IsVisible) Fetch(false); };
+                pulse.Tick+=delegate { pulse.Stop(); if (IsVisible || following) Fetch(false); };
                 Refresh(); refresh.Start();
             };
         }
@@ -360,10 +369,11 @@ namespace Orbit
         internal void Open()
         {
             if (closing) return;
+            StopFollowing();
             if (compact) Resize(false,WorkArea());
             if (!IsVisible) Show();
             Activate();
-            if (due>0 || unread>0) { scope=due>0 ? 3 : 0; dayFilter=null; Box("SessionQuery").Clear(); }
+            if (due>0 || unread>0) { scope=due>0 ? (unread>0 ? 4 : 3) : 0; dayFilter=null; Box("SessionQuery").Clear(); }
             Page(page==4 && editing ? 4 : due+unread>0 ? 3 : page==2 && files.Count>0 ? 2 : 0);
             if (inboxHome!=null) ScanHistory();
             Refresh();

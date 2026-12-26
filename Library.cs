@@ -40,6 +40,11 @@ namespace Orbit
             Box("TextTitle").TextChanged+=delegate { EditorStatus(); };
             Box("TextContent").TextChanged+=delegate { EditorStatus(); };
             Btn("ReplyVisit").Click+=delegate { if (reply!=null) Visit(reply); };
+            Btn("ReplyNext").Click+=delegate {
+                var next=NextUnreadReply();
+                if (next!=null) PreviewReply(next,NameOf(next));
+                else RefreshNextReply();
+            };
             Btn("ReplyBack").Click+=delegate { CloseReply(); };
             Btn("ReplyCopy").Click+=delegate { CopyText(Box("ReplyText").Text); };
             Btn("ReplySave").Click+=delegate {
@@ -156,16 +161,27 @@ namespace Orbit
             } catch (InvalidOperationException e) { Notify(e.Message); }
         }
 
+        SessionItem NextUnreadReply()
+        {
+            if (reply==null || !Btn("ReplyCopy").IsVisible) return null;
+            return VisibleItems().FirstOrDefault(s=>NewResult(s) && s.Result!=null &&
+                s.Result.Digest!=null && Receipt(s)!=Receipt(reply));
+        }
+        void RefreshNextReply()
+        {
+            Btn("ReplyNext").Visibility=ShowIf(NextUnreadReply()!=null);
+        }
         async void PreviewReply(SessionItem item,string title)
         {
             reply=item;
             UI<Grid>("SessionPanel").Visibility=Visibility.Collapsed;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Visible;
             Txt("ReplyName").Text=title;
+            Txt("ReplyName").ToolTip=title;
             Txt("ReplyStamp").Text="Codex   ·   "+item.Completed.Value.ToString("M 月 d 日  HH:mm")+" 完成";
             var box=Box("ReplyText");
             box.Text="正在读取本轮结果…";
-            Btn("ReplySave").Visibility=Btn("ReplyCopy").Visibility=Visibility.Collapsed;
+            Btn("ReplyNext").Visibility=Btn("ReplySave").Visibility=Btn("ReplyCopy").Visibility=Visibility.Collapsed;
             try {
                 string text=await Task.Run(()=>ResultReader.Read(item));
                 if (reply!=item || closing) return;
@@ -184,6 +200,7 @@ namespace Orbit
             reply=null;
             Box("ReplyText").Clear();
             Txt("ReplyName").Text="";
+            Txt("ReplyName").ToolTip=null;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Collapsed;
             if (page==3) { UI<Grid>("SessionPanel").Visibility=Visibility.Visible; RenderSessions(); }
         }

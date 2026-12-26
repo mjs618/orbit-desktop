@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('v02','v03','v04','v05','v06')][string[]] $Versions=@('v06'),
+    [ValidateSet('v02','v03','v04','v05','v06','v07')][string[]] $Versions=@('v07'),
     [switch] $ReuseCopies
 )
 $ErrorActionPreference='Stop'
@@ -11,7 +11,7 @@ if ($LASTEXITCODE) { throw 'benchmark build failed' }
 foreach ($version in $Versions) {
     $copy=Join-Path $PSScriptRoot "Orbit-$version.exe"
     if (!$ReuseCopies) {
-        $source=if ($version -eq 'v06') { "$PSScriptRoot\..\Orbit.exe" } else { "$PSScriptRoot\..\..\$version\Orbit.exe" }
+        $source=if ($version -eq 'v07') { "$PSScriptRoot\..\Orbit.exe" } else { "$PSScriptRoot\..\..\$version\Orbit.exe" }
         Copy-Item -LiteralPath $source -Destination $copy -Force
     }
     Write-Output "Orbit-$version.exe SHA256=$((Get-FileHash -LiteralPath $copy).Hash)"

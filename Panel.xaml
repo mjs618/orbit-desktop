@@ -217,8 +217,9 @@
           </Grid>
         </DockPanel>
       </Border>
-      <UniformGrid Grid.Row="1" Columns="4" Margin="2,2,2,7">
+      <UniformGrid Grid.Row="1" Columns="5" Margin="2,2,2,7">
         <Button Name="AllTab" Style="{StaticResource Tab}" ToolTip="最近 7 天更新的主会话"/>
+        <Button Name="PendingTab" Style="{StaticResource Tab}" ToolTip="未读结果和已到期的提醒，按会话去重"/>
         <Button Name="UnreadTab" Style="{StaticResource Tab}" ToolTip="未读的新结果"/>
         <Button Name="StarTab" Style="{StaticResource Tab}" ToolTip="收藏的会话"/>
         <Button Name="LaterTab" Style="{StaticResource Tab}" ToolTip="已安排的回看提醒"/>
@@ -264,6 +265,12 @@
       <Border Grid.Row="4" BorderBrush="#20B8CDE4" BorderThickness="0,1,0,0" Margin="5,0">
         <DockPanel Margin="0,4,0,0">
           <Button Name="ActivityReload" DockPanel.Dock="Right" Style="{StaticResource Symbol}" Margin="0,0,-7,0" Content="&#xE72C;" ToolTip="重新读取近 7 天的会话" AutomationProperties.Name="刷新会话"/>
+          <Button Name="Follow" DockPanel.Dock="Right" Padding="7,0" Foreground="#98E1FF" ToolTip="隐藏到托盘，新结果完成时通知。重新打开即停止跟进。" AutomationProperties.Name="后台跟进新结果">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Glyph}" Text="&#xEA8F;" FontSize="13" Foreground="#98E1FF" Margin="0,0,5,0"/>
+              <TextBlock FontSize="12" Text="后台跟进"/>
+            </StackPanel>
+          </Button>
           <Button Name="Seen" DockPanel.Dock="Right" Foreground="#9AD9FF" FontSize="12" Padding="7,6" Content="全部标为已读" VerticalAlignment="Center" Visibility="Collapsed"/>
           <TextBlock Name="Scope" Foreground="{StaticResource Muted}" FontSize="12"/>
         </DockPanel>
@@ -273,6 +280,8 @@
       <Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition/><RowDefinition Height="53"/></Grid.RowDefinitions>
       <DockPanel>
         <Button Name="ReplyBack" Style="{StaticResource Symbol}" Content="&#xE72B;" ToolTip="返回会话  Esc" AutomationProperties.Name="返回会话"/>
+        <Button Name="ReplyNext" DockPanel.Dock="Right" Style="{StaticResource Action}" Content="下一条未读" Height="32" Padding="11,0"
+                Visibility="Collapsed" Margin="6,0,0,0" ToolTip="预览当前筛选中的下一条未读回复"/>
         <StackPanel Margin="7,0,4,0" VerticalAlignment="Center">
           <TextBlock Name="ReplyName" FontWeight="SemiBold" FontSize="15"/>
           <TextBlock Name="ReplyStamp" Margin="0,3,0,0" Foreground="{StaticResource Muted}" FontSize="12"/>

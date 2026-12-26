@@ -58,11 +58,18 @@ namespace Orbit
             dayFilter=null;
             ResetList();
         }
+        DateTime DueTime(SessionItem s)
+        {
+            DateTime at;
+            return inbox.RemindUtc.TryGetValue(s.Id ?? "",out at) && at<=DateTime.UtcNow ? at : DateTime.MaxValue;
+        }
+        bool IsPending(SessionItem s) { return NewResult(s) || DueTime(s)!=DateTime.MaxValue; }
         IEnumerable<SessionItem> VisibleItems()
         {
             var words=Box("SessionQuery").Text.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
             var hits=catalog.Where(s=>words.All(t=>(NameOf(s)+" "+s.Project).IndexOf(t,StringComparison.OrdinalIgnoreCase)>=0));
             if (dayFilter.HasValue) hits=hits.Where(s=>s.Updated.Date==dayFilter.Value);
+            if (scope==4) return hits.Where(IsPending).OrderBy(DueTime);
             if (scope==3) return hits.Where(s=>inbox.RemindUtc.ContainsKey(s.Id)).OrderBy(s=>inbox.RemindUtc[s.Id]);
             if (scope==2) return hits.Where(s=>inbox.Stars.ContainsKey(s.Id)).OrderByDescending(NewResult);
             if (scope==1) return hits.Where(NewResult);
@@ -74,8 +81,8 @@ namespace Orbit
             var pane=UI<StackPanel>("SessionRows");
             var focus=KeyboardFocusId(pane);
             pane.Children.Clear();
-            string[] labels={"最近","未读","收藏","稍后"};
-            int[] counts={catalog.Count(s=>s.Updated!=DateTime.MinValue),unread,inbox.Stars.Count,inbox.RemindUtc.Count};
+            string[] labels={"最近","未读","收藏","稍后","待办"};
+            int[] counts={catalog.Count(s=>s.Updated!=DateTime.MinValue),unread,inbox.Stars.Count,inbox.RemindUtc.Count,catalog.Count(IsPending)};
             for(int i=0;i<filters.Length;i++) {
                 var tab=filters[i];
                 tab.Content=labels[i]+"  "+counts[i];
@@ -96,11 +103,12 @@ namespace Orbit
             var foot=Txt("Scope");
             foot.Text=storeError!=null ? "状态未保存 · 仅本次有效" : storeStale ? "保存未完成，请刷新重试" : scanning ? "正在读取近期会话…" :
                 search || dayFilter.HasValue ? "找到 "+items.Count+" 条会话" : scope==2 ? "收藏会保留会话入口" :
+                scope==4 ? (items.Count==0 ? "已处理完" : due+" 条到期 · "+unread+" 条未读") :
                 scope==3 ? (due>0 ? "有 "+due+" 条提醒到期" : "到时胶囊会提示你") :
                 "近 7 天  ·  Codex"+(archive.HistoryPartial ? "  ·  部分记录" : "");
             foot.ToolTip=storeError ?? "最近七个日期目录，最多 100 个主会话。仅在预览时解码回复。";
             if (items.Count==0) {
-                string[] blanks={"近 7 天没有会话","没有未读结果","点会话左侧的星标即可收藏","点会话右侧的时钟设置提醒"};
+                string[] blanks={"近 7 天没有会话","没有未读结果","点会话左侧的星标即可收藏","点会话右侧的时钟设置提醒","没有未读结果或到期提醒"};
                 var empty=TextLabel(scanning ? "正在读取本机会话…" : search ? "没有匹配的会话" :
                     scope==0 && archive.HistoryPartial ? "暂时没有可用的记录" : blanks[scope],14,"#A9BBD1");
                 empty.Margin=new Thickness(0,72,0,0);

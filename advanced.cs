@@ -148,6 +148,27 @@ partial class Probe
             Check(last==clipboard && Get<TextBlock>("Message").Text.Contains("移走"),"no partial copy when one file missing");
             await Click("RemoveAll");
             Check(File.ReadAllText(one)=="a" && File.ReadAllText(two+".moved")=="b","both original files preserved");
+            await Click("Activity");
+            Get<TextBox>("SessionQuery").Text="交付";
+            await Wait(()=>Rows("SessionRows").Length==1,"filtered original ready");
+            await Click(FindChild(Rows("SessionRows").Single(),"预览"));
+            await Wait(()=>Get<Button>("ReplyCopy").IsVisible,"read reply reopened for review");
+            Check(!Get<Button>("ReplyNext").IsVisible,"no unread initially");
+            Record(dir,"交付验收清单",DateTimeOffset.Now,"task_complete");
+            Record(dir,"其他项目进展",DateTimeOffset.Now,"task_complete");
+            await Wait(()=>Get<Button>("ReplyNext").IsVisible && Get<TextBlock>("SmallCount").Text=="2 条新结果","fresh matches while previewing");
+            Check(Get<TextBox>("ReplyText").Text.Replace("\r","")==text,"new completion does not change visible text");
+            Snap("next-reply");
+            await Click("ReplyNext");
+            await Wait(()=>Get<Button>("ReplyCopy").IsVisible && Get<TextBlock>("ReplyName").Text=="交付验收清单","next preview follows filter");
+            Check(!Get<Button>("ReplyNext").IsVisible && Get<TextBlock>("SmallCount").Text=="1 条新结果","unrelated unread stays outside review");
+            string broken=Record(dir,"交付异常样本",DateTimeOffset.Now,"task_complete");
+            var path=Directory.GetFiles(dir,"rollout-*"+broken+".jsonl",SearchOption.AllDirectories).Single();
+            File.WriteAllText(path,File.ReadAllText(path).Replace("last_agent_message","missing_reply"));
+            await Wait(()=>Get<Button>("ReplyNext").IsVisible && Get<TextBlock>("SmallCount").Text=="2 条新结果","next candidate with unavailable body");
+            await Click("ReplyNext");
+            await Wait(()=>Get<TextBlock>("ReplyName").Text=="交付异常样本" && !Get<TextBox>("ReplyText").Text.Contains("正在读取"),"failed preview settled");
+            Check(!Get<Button>("ReplyCopy").IsVisible && Get<TextBlock>("SmallCount").Text=="2 条新结果","failed preview leaves result unread");
             Check(Bar()==bar,"taskbar intact after all daily operations");
         } finally {
             if (w!=null) {

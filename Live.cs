@@ -33,7 +33,7 @@ namespace Orbit
                 watcher.Renamed+=OnWrite;
                 watcher.Deleted+=OnWrite;
                 watcher.Error+=(s,e)=>Dispatcher.BeginInvoke((Action)delegate {
-                    if (s==watcher) { StopWatching(); if (IsVisible) Fetch(false); }
+                    if (s==watcher) { StopWatching(); if (IsVisible || following) Fetch(false); }
                 });
                 watcher.EnableRaisingEvents=true;
             } catch (IOException) { StopWatching(); }
@@ -51,7 +51,7 @@ namespace Orbit
             if (Interlocked.Exchange(ref queued,1)!=0) return;
             Dispatcher.BeginInvoke((Action)delegate {
                 Interlocked.Exchange(ref queued,0);
-                if (closing || !IsVisible || watcher!=sender || pulse.IsEnabled) return;
+                if (closing || (!IsVisible && !following) || watcher!=sender || pulse.IsEnabled) return;
                 // First event is fast. Cap repeated reads while a client is streaming.
                 double elapsed=(DateTime.UtcNow-lastPulse).TotalMilliseconds;
                 pulse.Interval=TimeSpan.FromMilliseconds(Math.Max(85,Math.Min(800,800-elapsed)));
@@ -62,18 +62,20 @@ namespace Orbit
 
         async void Fetch(bool full)
         {
-            if (closing) return;
+            if (closing || (!IsVisible && !following)) return;
+            full &= IsVisible;
             if (busy) { again=true; fullPending|=full; return; }
             busy=true;
             try {
                 StartInbox();
-                if (full && IsVisible) Watch(); else lastPulse=DateTime.UtcNow;
+                if (full || following) Watch();
+                if (!full) lastPulse=DateTime.UtcNow;
                 var next=await Task.Run(()=>new { Data=Meter.Read(), Items=full ? WindowList.Read() : null,
                     Clients=full ? ClientActivity.Read() : null });
-                if (closing) return;
+                if (closing || (!IsVisible && !following)) return;
                 var prior=meter;
                 meter=next.Data;
-                if (full) {
+                if (full && IsVisible) {
                     bool changed=!clients.SequenceEqual(next.Clients) ||
                         !windows.Select(w=>new {w.Handle,w.Pid,w.Title,w.App,w.Icon}).SequenceEqual(next.Items.Select(w=>new {w.Handle,w.Pid,w.Title,w.App,w.Icon}));
                     clients=next.Clients;
@@ -89,7 +91,7 @@ namespace Orbit
                     .SequenceEqual(meter.Sessions.Select(s=>new { s.Id,s.Project,s.State,s.Completed,s.Started,Minute=s.Updated.Ticks/TimeSpan.TicksPerMinute }));
                 RebuildCatalog();
                 UpdateInbox(refreshRows);
-                if (lastHistory==DateTime.MinValue) ScanHistory();
+                if (IsVisible && lastHistory==DateTime.MinValue) ScanHistory();
                 if (!compact && page==1 && (full || (refreshRows && query.Text.Length>0))) Filter(true);
                 if (!compact && page!=3 && meter.Sessions.Any(s=>NewResult(s) && !prior.Sessions.Any(t=>Receipt(t)==Receipt(s))))
                     Notify("Codex 有新结果，点「会话」查看");
