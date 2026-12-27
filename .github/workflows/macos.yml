@@ -28,3 +28,4 @@ jobs:
           path: |
             macOS/build/Orbit-Mac.zip
             macOS/build/preview-*.png
+            macOS/build/preview-motion.gif

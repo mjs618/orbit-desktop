@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 
 enum SectionTab: String, CaseIterable {
     case sessions = "会话", files = "暂存", focus = "专注"
+    var icon: String {
+        switch self {
+        case .sessions: return "bubble.left.and.bubble.right"
+        case .files: return "tray"
+        case .focus: return "timer"
+        }
+    }
 }
 
 struct FocusClock {
@@ -42,11 +49,16 @@ struct FocusClock {
 @MainActor
 final class OrbitModel: ObservableObject {
     let shelf = FileShelf()
-    @Published var open = false
+    @Published private(set) var stage = IslandStage.compact
+    @Published private(set) var dropping = false
+    var open: Bool { stage == .expanded }
+    var hoverEnabled = true
+    private var hoverDelay: Task<Void, Never>?
     @Published var pinned = false
     @Published var layout: IslandLayout
-    @Published var tab = SectionTab.sessions
+    @Published private(set) var tab = SectionTab.sessions
     @Published var query = ""
+    @Published var onlyUnread = false
     @Published var reading: OrbitSession?
     @Published var sessions = [OrbitSession]()
     @Published var missing = false
@@ -70,7 +82,8 @@ final class OrbitModel: ObservableObject {
     var filtered: [OrbitSession] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         return sessions.filter { item in
-            terms.allSatisfy { (item.title + " " + item.project).localizedCaseInsensitiveContains(String($0)) }
+            (!onlyUnread || unread[item.id] == item.date) &&
+                terms.allSatisfy { (item.title + " " + item.project).localizedCaseInsensitiveContains(String($0)) }
         }
     }
 
@@ -93,22 +106,57 @@ final class OrbitModel: ObservableObject {
         }
     }
 
+    private func move(to target: IslandStage) {
+        hoverDelay?.cancel()
+        guard stage != target else { return }
+        stage = target
+        resize()
+    }
+
+    func hover(_ inside: Bool) {
+        hoverDelay?.cancel()
+        guard !open, !dropping, hoverEnabled, inside == (stage == .compact) else { return }
+        hoverDelay = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: inside ? 220_000_000 : 180_000_000)
+            guard !Task.isCancelled else { return }
+            self?.move(to: inside ? .peek : .compact)
+        }
+    }
+
+    func targetDrop(_ active: Bool) {
+        guard dropping != active else { return }
+        dropping = active
+        if !open { move(to: active ? .peek : .compact) }
+    }
+
+    func cancelPeek() {
+        dropping = false
+        if !open { move(to: .compact) }
+    }
+
     func show(_ page: SectionTab? = nil) {
-        if let page { tab = page }
-        else if clock.finished { tab = .focus }
-        if !open { open = true; resize() }
+        dropping = false
+        if let page {
+            reading = nil
+            message = ""
+            tab = page
+        } else if !open && clock.finished { tab = .focus }
+        move(to: .expanded)
     }
 
     func close() {
         query = ""
+        onlyUnread = false
         reading = nil
         message = ""
-        if open { open = false; resize() }
+        dropping = false
+        move(to: .compact)
     }
 
     func escape() {
-        if reading != nil { reading = nil }
+        if tab == .sessions && reading != nil { reading = nil }
         else if tab == .sessions && !query.isEmpty { query = "" }
+        else if tab == .sessions && onlyUnread { onlyUnread = false }
         else { close() }
     }
 
@@ -140,6 +188,7 @@ final class OrbitModel: ObservableObject {
             next[item.id] = item.date
         }
         if unread != next { unread = next }
+        if next.isEmpty { onlyUnread = false }
         if sessions != items { sessions = items }
     }
 
@@ -147,6 +196,7 @@ final class OrbitModel: ObservableObject {
         if unread[item.id] == item.date {
             readThrough[item.id] = item.date
             unread.removeValue(forKey: item.id)
+            if unread.isEmpty { onlyUnread = false }
         }
     }
 

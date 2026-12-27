@@ -43,63 +43,121 @@ struct IslandView: View {
     @ObservedObject var shelf: FileShelf
     @State private var dropping = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tabs
+
     var body: some View {
-        let shape = IslandShape(attached: model.layout.attached, radius: model.open ? 28 : 18)
-        VStack(spacing: 0) {
-            if !model.open || model.layout.attached { strip }
-            if model.open {
-                VStack(spacing: 12) {
-                    navigation
-                    switch model.tab {
-                    case .sessions:
-                        if let item = model.reading { reader(item) } else { sessions }
-                    case .files: ShelfView(shelf: shelf)
-                    case .focus: focus
-                    }
+        GeometryReader { proxy in
+            let size = proxy.size
+            let layout = model.layout
+            let depth = max(0, size.height - layout.barHeight)
+            let progress = min(1, depth / 50)
+            let shape = IslandShape(attached: layout.attached, radius: 18 + 10 * min(1, depth / 300))
+            ZStack(alignment: .top) {
+                strip(width: size.width, progress: progress)
+                if model.dropping {
+                    Label("松开以暂存文件", systemImage: "tray.and.arrow.down.fill")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(sky)
+                        .frame(width: size.width, height: depth)
+                        .background(sky.opacity(0.10))
+                        .offset(y: layout.barHeight)
+                        .allowsHitTesting(false)
+                } else if model.open {
+                    workspace
+                        .frame(width: layout.rect(.expanded).width, height: layout.rect(.expanded).height - layout.barHeight,
+                               alignment: .top)
+                        .opacity(min(1, Double(max(0, depth - 20)) / 165))
+                        .offset(y: layout.barHeight + 8 * (1 - progress))
+                        .transition(.opacity)
+                } else if model.stage == .peek {
+                    shortcuts
+                        .frame(width: layout.rect(.peek).width, height: 46)
+                        .opacity(Double(progress)).offset(y: layout.barHeight)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, model.layout.attached ? 2 : 15)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color.black)
-        .overlay(alignment: .bottom) {
-            if !model.message.isEmpty && model.open {
-                Text(model.message).font(.system(size: 12, weight: .medium)).padding(.horizontal, 14)
-                    .padding(.vertical, 8).background(Color(white: 0.18), in: Capsule()).padding(.bottom, 9)
-                    .allowsHitTesting(false)
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .background {
+                LinearGradient(colors: [.black, Color(red: 0.05, green: 0.075, blue: 0.10), .black],
+                               startPoint: .top, endPoint: .bottom)
             }
+            .overlay(alignment: .bottom) {
+                if !model.message.isEmpty && model.open {
+                    Text(model.message).font(.system(size: 12, weight: .medium)).padding(.horizontal, 14)
+                        .padding(.vertical, 8).background(Color(white: 0.18), in: Capsule()).padding(.bottom, 9)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(model.dropping ? sky : Color.white.opacity(0.12), lineWidth: model.dropping ? 3 : 1)
+                .allowsHitTesting(false))
+            .contentShape(shape)
         }
-        .clipShape(shape)
-        .overlay(shape.stroke(dropping ? sky : Color.white.opacity(0.12), lineWidth: dropping ? 3 : 1))
         .foregroundStyle(.white)
         .tint(sky)
         .buttonStyle(.plain)
         .environment(\.colorScheme, .dark)
-        .onDrop(of: [UTType.fileURL], isTargeted: $dropping) { model.accept($0) }
+        .onHover { model.hover($0) }
+        .onDrop(of: [UTType.fileURL], isTargeted: Binding(get: { model.dropping }, set: { model.targetDrop($0) })) {
+            model.accept($0)
+        }
     }
 
-    private var strip: some View {
-        Button {
+    private var workspace: some View {
+        VStack(spacing: 12) {
+            navigation
+            Group {
+                switch model.tab {
+                case .sessions:
+                    if let item = model.reading { reader(item) } else { sessions }
+                case .files: ShelfView(shelf: shelf)
+                case .focus: focus
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .id(model.tab)
+            .transition(.opacity)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 3)
+        .padding(.bottom, 16)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.17), value: model.tab)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.reading?.id)
+    }
+
+    private func strip(width: CGFloat, progress: CGFloat) -> some View {
+        let wing = max(0, (width - model.layout.gap) / 2)
+        return Button {
             if model.open { model.close() } else { model.show() }
         } label: {
             HStack(spacing: 0) {
                 HStack(spacing: 5) {
                     Planet()
-                    if !model.layout.attached || model.open { Text("Orbit").font(.system(size: 14, weight: .semibold)) }
-                }.frame(maxWidth: .infinity)
+                        .rotationEffect(.degrees(reduceMotion ? 0 : Double(progress) * 14))
+                        .scaleEffect(reduceMotion ? 1 : 1 + progress * 0.10)
+                    if !model.layout.attached || wing >= 84 {
+                        Text("Orbit").font(.system(size: 14, weight: .semibold))
+                            .opacity(model.layout.attached ? Double(min(1, (wing - 84) / 14)) : 1)
+                    }
+                }.frame(width: wing)
                 Color.clear.frame(width: model.layout.gap)
                 HStack(spacing: 4) {
-                    if dropping {
+                    if model.dropping {
                         Image(systemName: "tray.and.arrow.down.fill")
                     } else if model.clock.finished {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint)
                     } else if model.clock.active {
+                        if model.clock.paused != nil {
+                            Image(systemName: "pause.fill").font(.system(size: 10))
+                        } else {
+                            Circle().trim(from: 0, to: fraction)
+                                .stroke(sky, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .background(Circle().stroke(sky.opacity(0.23), lineWidth: 2))
+                                .frame(width: 10, height: 10)
+                        }
                         Text(model.countdown).monospacedDigit()
                     } else if !model.unread.isEmpty {
-                        Circle().fill(sky).frame(width: 6, height: 6)
+                        Image(systemName: "bubble.left.fill").font(.system(size: 11))
                         Text("\(model.unread.count)").monospacedDigit()
                     } else if !shelf.files.isEmpty {
                         Image(systemName: "tray.fill")
@@ -108,13 +166,46 @@ struct IslandView: View {
                         Image(systemName: model.open ? "chevron.up" : "chevron.down")
                     }
                 }
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(sky).frame(maxWidth: .infinity)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(sky).frame(width: wing)
             }
             .frame(height: model.layout.barHeight)
             .contentShape(Rectangle())
         }
+        .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onEnded {
+            if $0.translation.height > 16 { model.show() }
+            else if $0.translation.height < -16 { model.close() }
+        })
         .accessibilityLabel(model.open ? "收起 Orbit" : "展开 Orbit")
-        .help(model.open ? "收起" : "打开会话、暂存和专注")
+        .accessibilityValue(model.clock.active ? model.countdown : "\(model.unread.count) 个新结果，暂存 \(shelf.files.count) 项")
+    }
+
+    private var shortcuts: some View {
+        HStack(spacing: 6) {
+            ForEach(SectionTab.allCases, id: \.self) { kind in
+                Button {
+                    if kind == .sessions { model.onlyUnread = !model.unread.isEmpty }
+                    model.show(kind)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: kind.icon).foregroundStyle(sky)
+                        switch kind {
+                        case .sessions: Text(model.unread.isEmpty ? "会话" : "新结果 \(model.unread.count)")
+                        case .files: Text(shelf.files.isEmpty ? "暂存" : "暂存 \(shelf.files.count)")
+                        case .focus: Text(model.clock.finished ? "已结束" : model.clock.active ? "专注" : "\(model.clock.minutes) 分钟")
+                        }
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 32)
+                    .background(Color.white.opacity(0.075), in: Capsule())
+                    .contentShape(Capsule())
+                }
+            }
+            Button { model.toggleFocus() } label: {
+                Image(systemName: model.clock.deadline == nil ? "play.fill" : "pause.fill")
+                    .foregroundStyle(.black).frame(width: 30, height: 30).background(sky, in: Circle())
+            }.accessibilityLabel(model.clock.deadline == nil ? "开始或继续专注" : "暂停专注")
+        }
+        .font(.system(size: 12, weight: .medium)).monospacedDigit()
+        .padding(.horizontal, 14)
     }
 
     private var navigation: some View {
@@ -122,11 +213,10 @@ struct IslandView: View {
             ForEach(SectionTab.allCases, id: \.self) { kind in
                 let active = model.tab == kind
                 Button {
-                    model.tab = kind
-                    model.reading = nil
-                    model.message = ""
+                    model.show(kind)
                 } label: {
                     HStack(spacing: 5) {
+                        Image(systemName: kind.icon)
                         Text(kind.rawValue).fontWeight(active ? .semibold : .medium)
                         if kind == .sessions && !model.unread.isEmpty {
                             Text("\(model.unread.count)").font(.caption.bold()).foregroundStyle(sky)
@@ -138,10 +228,15 @@ struct IslandView: View {
                     }
                     .padding(.horizontal, 12).frame(height: 31)
                     .foregroundStyle(active ? sky : dim)
-                    .background(active ? sky.opacity(0.15) : .clear, in: Capsule())
+                    .background {
+                        if active {
+                            Capsule().fill(sky.opacity(0.15)).matchedGeometryEffect(id: "active", in: tabs)
+                        }
+                    }
                     .contentShape(Capsule())
                 }
                 .accessibilityAddTraits(active ? .isSelected : [])
+                .help(kind.rawValue + "  ⌘" + (kind == .sessions ? "1" : kind == .files ? "2" : "3"))
             }
             Spacer(minLength: 0)
             Button { model.pinned.toggle() } label: {
@@ -160,12 +255,19 @@ struct IslandView: View {
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(dim)
-                TextField("搜索会话或项目", text: $model.query)
+                TextField(model.onlyUnread ? "在新结果中搜索" : "搜索会话或项目", text: $model.query)
                     .textFieldStyle(.plain)
                     .onSubmit { if let first = hits.first { model.preview(first) } }
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundStyle(dim).accessibilityLabel("清空搜索")
+                }
+                if !model.unread.isEmpty {
+                    Button { model.onlyUnread.toggle() } label: {
+                        Image(systemName: model.onlyUnread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .foregroundStyle(model.onlyUnread ? sky : dim).frame(width: 20, height: 24)
+                    }.help(model.onlyUnread ? "显示全部会话" : "只看新结果")
+                        .accessibilityLabel(model.onlyUnread ? "显示全部会话" : "只看新结果")
                 }
                 Button { model.refresh() } label: {
                     Image(systemName: "arrow.clockwise").foregroundStyle(sky).frame(width: 20, height: 24)
@@ -217,9 +319,12 @@ struct IslandView: View {
         }
     }
 
-    private var focus: some View {
+    private var fraction: CGFloat {
         let seconds = model.clock.seconds(at: model.now)
-        let fraction = CGFloat(seconds) / CGFloat(max(1, model.clock.minutes * 60))
+        return min(1, max(0, CGFloat(seconds) / CGFloat(model.clock.minutes * 60)))
+    }
+
+    private var focus: some View {
         return VStack(spacing: 14) {
             HStack(spacing: 8) {
                 ForEach([15, 25, 50], id: \.self) { minutes in
@@ -231,7 +336,7 @@ struct IslandView: View {
             }.font(.system(size: 12))
             ZStack {
                 Circle().stroke(.white.opacity(0.11), lineWidth: 5)
-                Circle().trim(from: 0, to: max(0, min(1, fraction))).stroke(sky, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                Circle().trim(from: 0, to: fraction).stroke(sky, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 4) {
                     Text(model.countdown).font(.system(size: 35, weight: .medium, design: .rounded))
@@ -281,7 +386,9 @@ private struct SessionRow: View {
                         }.font(.system(size: 11))
                     }
                     Spacer(minLength: 0)
-                    Text(item.date, format: .dateTime.month(.defaultDigits).day().hour().minute())
+                    Text(item.date, format: Calendar.current.isDateInToday(item.date)
+                            ? .dateTime.hour(.twoDigits(amPM: .omitted)).minute()
+                            : .dateTime.month(.defaultDigits).day())
                         .font(.system(size: 11)).monospacedDigit().foregroundStyle(dim)
                 }.contentShape(Rectangle())
             }.help(item.reply == nil ? "在 Codex 中打开" : "预览回复")

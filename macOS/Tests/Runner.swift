@@ -15,14 +15,28 @@ struct Checks {
                                   left: CGRect(x: 0, y: 950, width: 660, height: 32),
                                   right: CGRect(x: 852, y: 950, width: 660, height: 32))
         precondition(layout.attached && layout.gap >= 192)
-        for open in [false, true] {
-            let rect = layout.rect(open: open)
+        for stage in IslandStage.allCases {
+            let rect = layout.rect(stage)
             precondition(rect.midX == screen.midX && rect.maxY == screen.maxY && screen.contains(rect))
         }
         let other = CGRect(x: -1280, y: 220, width: 1280, height: 720)
         let island = IslandLayout(frame: other, visible: other.insetBy(dx: 0, dy: 24), top: 0, left: nil, right: nil)
-        precondition(!island.attached && island.rect(open: false).maxY == other.maxY - 30)
-        precondition(other.contains(island.rect(open: true)) && island.rect(open: true).midX == other.midX)
+        precondition(!island.attached && island.rect(.compact).maxY == other.maxY - 30)
+        precondition(other.contains(island.rect(.expanded)) && island.rect(.expanded).midX == other.midX)
+        for geometry in [layout, island] {
+            for start in IslandStage.allCases {
+                for end in IslandStage.allCases where start != end {
+                    let move = IslandMotion(from: geometry.rect(start), to: geometry.rect(end))
+                    precondition(move.frame(at: 0) == move.from && move.frame(at: move.duration) == move.to)
+                    for step in 1..<30 {
+                        let rect = move.frame(at: Double(step) / 30 * move.duration)
+                        precondition(rect.maxY == move.to.maxY && abs(rect.midX - move.to.midX) <= 0.5)
+                        precondition(geometry.screen.contains(rect) && rect.width >= geometry.gap + 120)
+                        precondition(rect.height >= geometry.barHeight && rect.height <= geometry.rect(.expanded).height + 6)
+                    }
+                }
+            }
+        }
         print("PASS camera clearance and external screen")
         try runShelfTests()
         print("PASS file staging and isolated pasteboard")

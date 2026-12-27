@@ -1,5 +1,26 @@
 import AppKit
 
+enum IslandStage: CaseIterable { case compact, peek, expanded }
+
+struct IslandMotion {
+    let from: CGRect
+    let to: CGRect
+    var duration: Double { to.height < from.height ? 0.20 : to.height - from.height > 100 ? 0.34 : 0.24 }
+
+    // A short damped settle when opening. Keep the camera edge stationary.
+    func frame(at seconds: Double) -> CGRect {
+        if seconds <= 0 { return from }
+        if seconds >= duration { return to }
+        let t = seconds / duration
+        let amount = to.height > from.height
+            ? 1 - exp(-8 * t) * (cos(6 * t) + 8 / 6.0 * sin(6 * t))
+            : t * t * (3 - 2 * t)
+        let w = (from.width + (to.width - from.width) * amount).rounded()
+        let h = (from.height + (to.height - from.height) * amount).rounded()
+        return CGRect(x: (to.midX - w / 2).rounded(), y: to.maxY - h, width: w, height: h)
+    }
+}
+
 // AppKit screen coordinates are global, including for displays to the left or above.
 struct IslandLayout: Equatable {
     let screen: CGRect
@@ -31,9 +52,15 @@ struct IslandLayout: Equatable {
                   right: floating ? nil : display.auxiliaryTopRightArea)
     }
 
-    func rect(open: Bool) -> CGRect {
-        let width = min(screen.width - 12, open ? max(474, gap + 136) : attached ? gap + 128 : 178)
-        let height = open ? min(348 + barHeight, anchor.y - screen.minY - 10) : barHeight
+    func rect(_ stage: IslandStage) -> CGRect {
+        let size: CGSize
+        switch stage {
+        case .compact: size = CGSize(width: attached ? gap + 134 : 182, height: barHeight)
+        case .peek: size = CGSize(width: max(372, gap + 176), height: barHeight + 50)
+        case .expanded: size = CGSize(width: max(474, gap + 180), height: barHeight + 348)
+        }
+        let width = min(screen.width - 12, size.width)
+        let height = min(size.height, anchor.y - screen.minY - 10)
         let x = min(max(screen.minX + 6, anchor.x - width / 2), screen.maxX - width - 6)
         return CGRect(x: x.rounded(), y: anchor.y - height, width: width, height: height)
     }

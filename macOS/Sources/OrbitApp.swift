@@ -3,19 +3,39 @@ import SwiftUI
 import QuartzCore
 
 final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    weak var model: OrbitModel?
+    override var canBecomeKey: Bool { model?.open == true }
     override var canBecomeMain: Bool { false }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-    var escape: () -> Void = {}
-    override func cancelOperation(_ sender: Any?) { escape() }
+    override func cancelOperation(_ sender: Any?) { model?.escape() }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, model?.open == true,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
+            model?.escape()
+            return
+        }
+        super.sendEvent(event)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           model?.open == true, let key = event.charactersIgnoringModifiers, let number = Int(key),
+           (1...3).contains(number) {
+            model?.show(SectionTab.allCases[number - 1])
+            return true
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            let key = event.charactersIgnoringModifiers?.lowercased(),
            let command = ["c": "copy:", "v": "paste:", "a": "selectAll:", "x": "cut:", "z": "undo:"][key],
            NSApp.sendAction(NSSelectorFromString(command), to: nil, from: self) { return true }
         return super.performKeyEquivalent(with: event)
     }
+}
+
+final class IslandHost: NSHostingView<IslandView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 @MainActor
@@ -26,6 +46,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
     private var monitor: Any?
     private var localMonitor: Any?
     private var timer: Timer?
+    private var animator: Timer?
     private var nextRead = Date.distantPast
     private var floating = false
     private var hidden = false
@@ -46,6 +67,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
         let home = configured.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
             : URL(fileURLWithPath: (configured as NSString).expandingTildeInPath, isDirectory: true)
         install(layout: layout, home: home)
+        model.hoverEnabled = !UserDefaults.standard.bool(forKey: "disableHover")
         installMenu()
         panel.orderFrontRegardless()
         if CommandLine.arguments.contains("--smoke-test") {
@@ -69,6 +91,8 @@ final class IslandController: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
             name: NSWorkspace.didWakeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reposition),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         pulse()
         let beat = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pulse() }
@@ -80,7 +104,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
 
     func install(layout: IslandLayout, home: URL) {
         model = OrbitModel(layout: layout, home: home)
-        panel = IslandPanel(contentRect: layout.rect(open: false), styleMask: [.borderless, .nonactivatingPanel],
+        panel = IslandPanel(contentRect: layout.rect(.compact), styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -90,16 +114,17 @@ final class IslandController: NSObject, NSApplicationDelegate {
         panel.isMovable = false
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let host = NSHostingView(rootView: IslandView(model: model, shelf: model.shelf))
+        let host = IslandHost(rootView: IslandView(model: model, shelf: model.shelf))
         host.sizingOptions = []
         panel.contentView = host
-        panel.escape = { [weak self] in self?.model.escape() }
-        model.resize = { [weak self] in self?.resize(animated: true) }
+        panel.model = model
+        model.resize = { [weak self] in self?.changeStage() }
         resize(animated: false)
     }
 
-    private func outsideClick() {
-        if model.open && !model.pinned && !model.shelf.isChoosing { model.close() }
+    func outsideClick() {
+        if !model.open { model.cancelPeek() }
+        else if !model.pinned && !model.shelf.isChoosing { model.close() }
     }
 
     private func pulse() {
@@ -111,27 +136,53 @@ final class IslandController: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func resize(animated: Bool) {
-        let frame = model.layout.rect(open: model.open)
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.19
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else {
-            panel.setFrame(frame, display: true)
-        }
+    private func changeStage() {
+        resize(animated: !hidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if model.open {
             panel.makeKeyAndOrderFront(nil)
             if model.tab == .sessions { nextRead = .distantPast }
-        } else if panel.isKeyWindow { panel.resignKey() }
+        } else if panel.isKeyWindow {
+            panel.makeFirstResponder(nil)
+            panel.orderOut(nil)
+            if !hidden { panel.orderFrontRegardless() }
+        }
+    }
+
+    func resize(animated: Bool) {
+        animator?.invalidate()
+        animator = nil
+        let move = IslandMotion(from: panel.frame, to: model.layout.rect(model.stage))
+        guard animated, move.from != move.to else {
+            panel.setFrame(move.to, display: true)
+            return
+        }
+        // Start the next motion from the currently displayed frame, even mid-reversal.
+        let start = CACurrentMediaTime()
+        let ticker = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] tick in
+            MainActor.assumeIsolated {
+                guard let self, self.animator === tick else { tick.invalidate(); return }
+                let elapsed = CACurrentMediaTime() - start
+                let next = move.frame(at: elapsed)
+                if next != self.panel.frame { self.panel.setFrame(next, display: true) }
+                if elapsed >= move.duration {
+                    tick.invalidate()
+                    self.animator = nil
+                }
+            }
+        }
+        animator = ticker
+        RunLoop.main.add(ticker, forMode: .common)
+    }
+
+    func relocate(_ layout: IslandLayout) {
+        model.cancelPeek()
+        model.layout = layout
+        resize(animated: false)
     }
 
     @objc private func reposition() {
         guard let layout = Self.layout(floating: floating) else { return }
-        model.layout = layout
-        resize(animated: false)
+        relocate(layout)
     }
 
     @objc private func wake() {
@@ -154,6 +205,8 @@ final class IslandController: NSObject, NSApplicationDelegate {
         add("打开 Orbit", #selector(reveal))
         add("隐藏灵动岛", #selector(toggleHidden(_:)))
         add("使用浮动胶囊", #selector(toggleFloating(_:)))
+        add("悬停速览", #selector(toggleHover(_:)))
+        menu.items.last?.state = model.hoverEnabled ? .on : .off
         menu.addItem(.separator())
         add("退出 Orbit", #selector(quit))
         status.menu = menu
@@ -181,10 +234,18 @@ final class IslandController: NSObject, NSApplicationDelegate {
         reposition()
     }
 
+    @objc private func toggleHover(_ item: NSMenuItem) {
+        model.hoverEnabled.toggle()
+        UserDefaults.standard.set(!model.hoverEnabled, forKey: "disableHover")
+        item.state = model.hoverEnabled ? .on : .off
+        model.cancelPeek()
+    }
+
     @objc private func quit() { NSApp.terminate(nil) }
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        animator?.invalidate()
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         NotificationCenter.default.removeObserver(self)
