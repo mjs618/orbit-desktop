@@ -42,7 +42,6 @@ struct IslandView: View {
     @ObservedObject var model: OrbitModel
     @ObservedObject var shelf: FileShelf
     @State private var dropping = false
-    @FocusState private var searching: Bool
 
     var body: some View {
         let shape = IslandShape(attached: model.layout.attached, radius: model.open ? 28 : 18)
@@ -162,7 +161,7 @@ struct IslandView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(dim)
                 TextField("搜索会话或项目", text: $model.query)
-                    .textFieldStyle(.plain).focused($searching)
+                    .textFieldStyle(.plain)
                     .onSubmit { if let first = hits.first { model.preview(first) } }
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }

@@ -1,4 +1,10 @@
-# Orbit 桌面助手 0.8.3
+# Orbit for Mac · 灵动岛预览版
+
+此分支新增 [macOS 原生程序](macOS/README.md)。点击屏幕顶部的小星球，即可查看本地 Codex 会话、暂存文件或开始专注。带刘海的 Mac 会为摄像头留出空间，其他屏幕使用菜单栏下方的胶囊。
+
+在 GitHub Actions 中选择本分支的成功构建，下载 `Orbit-Mac`。也可在 Mac 上运行 `bash macOS/build.sh` 自行构建。下方是仓库原有的 Windows 版说明。
+
+## Orbit 桌面助手 0.8.3
 
 Orbit 是一个 Windows 悬浮工具。用它接着处理 Codex 会话、暂存文件或排列两个窗口，Windows 任务栏照常使用。应用在本机运行，无需配置模型密钥。
 

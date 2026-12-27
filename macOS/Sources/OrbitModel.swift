@@ -60,6 +60,7 @@ final class OrbitModel: ObservableObject {
     private var dismissMessage: Task<Void, Never>?
     private let launched = Date()
     private let reader: SessionReader
+    private var readThrough = [UUID: Date]()
 
     init(layout: IslandLayout, home: URL) {
         self.layout = layout
@@ -134,20 +135,19 @@ final class OrbitModel: ObservableObject {
     func apply(_ result: [OrbitSession]?, since: Date) {
         missing = result == nil
         let items = result ?? []
-        let known = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
         var next = [UUID: Date]()
-        for item in items where item.state == .completed && item.date > since {
-            let old = known[item.id]
-            if unread[item.id] == item.date || old?.date != item.date || old?.state != .completed {
-                next[item.id] = item.date
-            }
+        for item in items where item.state == .completed && item.date > (readThrough[item.id] ?? since) {
+            next[item.id] = item.date
         }
         if unread != next { unread = next }
         if sessions != items { sessions = items }
     }
 
     func acknowledge(_ item: OrbitSession) {
-        if unread[item.id] == item.date { unread.removeValue(forKey: item.id) }
+        if unread[item.id] == item.date {
+            readThrough[item.id] = item.date
+            unread.removeValue(forKey: item.id)
+        }
     }
 
     func preview(_ item: OrbitSession) {

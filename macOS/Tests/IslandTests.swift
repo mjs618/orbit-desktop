@@ -57,6 +57,9 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     model.preview(first)
     precondition(model.unread[id] == nil && model.reading == first)
     try capture("reply")
+    model.apply(nil, since: now.addingTimeInterval(-300))
+    model.apply(items, since: now.addingTimeInterval(-300))
+    precondition(model.unread[id] == nil && model.unread.count == 1)
     let newer = record("新的一轮", "星空计划", 0, .completed, id)
     model.apply([newer], since: now.addingTimeInterval(-300))
     model.acknowledge(first)
@@ -73,5 +76,19 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     model.layout = floating
     window.setFrame(floating.rect(open: false), display: true)
     try capture("floating")
+    let folder = home.appendingPathComponent("星空计划")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let note = folder.appendingPathComponent("观星清单.txt")
+    try Data("星图、三脚架".utf8).write(to: note)
+    precondition(!model.accept([NSItemProvider()]))
+    precondition(model.accept([NSItemProvider(object: note as NSURL)]))
+    let timeout = Date().addingTimeInterval(5)
+    while model.shelf.files.isEmpty && Date() < timeout {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    precondition(model.tab == .files && model.shelf.files == [note.standardizedFileURL])
+    try capture("files")
+    print("PASS file URL drop from the collapsed island")
     print("PASS real NSPanel, synthetic notched and floating layouts, filtering and new-round receipts")
 }
