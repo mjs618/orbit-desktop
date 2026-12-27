@@ -5,7 +5,8 @@ import ApplicationServices
 
 @MainActor
 func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
-    precondition(!ThreadLink.trusted(root))
+    precondition(!ThreadLink.trusted(root) && !ThreadLink.trusted(app, pid: getpid()))
+    print("PASS reject unsigned folder and unrelated live process")
     precondition(LSRegisterURL(app as CFURL, true) == noErr)
     let home = root.appendingPathComponent("codex")
     func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
@@ -99,12 +100,17 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
         return
     }
     let target = AXUIElementCreateApplication(client.processIdentifier)
+    var signInVisible = false
     func hasReply(_ node: AXUIElement, _ remaining: Int) -> Bool {
         guard remaining > 0 else { return false }
         var value: CFTypeRef?
         for attribute in [kAXValueAttribute, kAXTitleAttribute] {
             if AXUIElementCopyAttributeValue(node, attribute as CFString, &value) == .success,
-               let text = value as? String, text.contains("ORBIT_LOCAL_SESSION_730") { return true }
+               let text = value as? String {
+                if text.contains("ORBIT_LOCAL_SESSION_730") { return true }
+                if text.localizedCaseInsensitiveContains("sign in") ||
+                   text.localizedCaseInsensitiveContains("log in") { signInVisible = true }
+            }
         }
         guard AXUIElementCopyAttributeValue(node, kAXChildrenAttribute as CFString, &value) == .success,
               let children = value as? [AXUIElement] else { return false }
@@ -117,5 +123,6 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
             return
         }
     }
+    if signInVisible { print("INFO desktop offers sign-in on the clean runner") }
     print("INFO desktop reply unconfirmed in clean account")
 }

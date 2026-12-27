@@ -14,14 +14,23 @@ enum ThreadLink {
     static let bundleID = "com.openai.codex"
 
     // A different app can register the same scheme. Check the signed recipient first.
-    static func trusted(_ app: URL) -> Bool {
+    static func trusted(_ app: URL, pid: pid_t? = nil) -> Bool {
         let flags = SecCSFlags(rawValue: 0)
         let rule = #"identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2""#
-        var code: SecStaticCode?
         var requirement: SecRequirement?
-        guard SecStaticCodeCreateWithPath(app as CFURL, flags, &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(rule as CFString, flags, &requirement) == errSecSuccess,
+        guard SecRequirementCreateWithString(rule as CFString, flags, &requirement) == errSecSuccess,
               let requirement else { return false }
+        if let pid {
+            // Verify the live recipient for every warm handoff without rescanning the whole app.
+            let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+            var guest: SecCode?
+            guard SecCodeCopyGuestWithAttributes(nil, attributes, flags, &guest) == errSecSuccess,
+                  let guest else { return false }
+            return SecCodeCheckValidity(guest, flags, requirement) == errSecSuccess
+        }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, flags, &code) == errSecSuccess,
+              let code else { return false }
         return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
 
@@ -52,9 +61,10 @@ enum ThreadLink {
         let candidates = running.map { [$0.bundleURL].compactMap { $0 } }
             ?? (workspace.urlsForApplications(withBundleIdentifier: bundleID) + installed)
         guard !candidates.isEmpty else { return .failed("没有找到 Codex") }
+        let pid = running?.processIdentifier
         let app = await Task.detached(priority: .userInitiated) {
             var seen = Set<String>()
-            return candidates.first { seen.insert($0.resolvingSymlinksInPath().path).inserted && trusted($0) }
+            return candidates.first { seen.insert($0.resolvingSymlinksInPath().path).inserted && trusted($0, pid: pid) }
         }.value
         guard let app else { return .failed("无法验证 Codex 签名") }
 

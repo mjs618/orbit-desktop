@@ -97,12 +97,17 @@ def run():
         http.handle_error = lambda *_: None
         threading.Thread(target=http.serve_forever, daemon=True).start()
         endpoint = f"http://{HOST}:{http.server_port}/v1"
-        config.write_text(f'''openai_base_url = "{endpoint}"
+        config.write_text(f'''model_provider = "fixture"
 model = "gpt-5.4"
 cli_auth_credentials_store = "file"
 check_for_update_on_startup = false
 web_search = "disabled"
 project_doc_max_bytes = 0
+[model_providers.fixture]
+name = "Local fixture"
+base_url = "{endpoint}"
+wire_api = "responses"
+requires_openai_auth = false
 [analytics]
 enabled = false
 ''', encoding="utf-8")
@@ -121,7 +126,7 @@ enabled = false
             ):
                 raise RuntimeError()
         http.shutdown()
-    config.unlink()
+    # Keep the same local provider selected for the desktop read-back. No account is configured.
     rollout, = (home / "sessions").rglob("rollout-*.jsonl")
     rows = [json.loads(line) for line in rollout.read_text(encoding="utf-8").splitlines()]
     meta = rows[0]["payload"]

@@ -37,6 +37,38 @@ private struct Planet: View {
     }
 }
 
+private struct SignalRing: View {
+    let color: Color
+    var spinning = false
+    var expires: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var now = Date()
+
+    var body: some View {
+        let moving = !reduceMotion && (spinning || expires != nil)
+        let turn = spinning ? now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) : 0
+        let length = spinning ? 0.28 : min(1, max(0, (expires?.timeIntervalSince(now) ?? 0) / 5))
+        ZStack {
+            Circle().stroke(color.opacity(0.24), lineWidth: 2)
+            if moving && length > 0 {
+                Path { arc in
+                    arc.addArc(center: CGPoint(x: 13, y: 13), radius: 13,
+                               startAngle: .degrees(360 * turn - 90),
+                               endAngle: .degrees(360 * (turn + length) - 90), clockwise: false)
+                }.stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+        .frame(width: 26, height: 26)
+        .task(id: moving) {
+            guard moving else { return }
+            while !Task.isCancelled {
+                now = Date()
+                try? await Task.sleep(for: .milliseconds(spinning ? 40 : 80))
+            }
+        }
+    }
+}
+
 @MainActor
 struct IslandView: View {
     @ObservedObject var model: OrbitModel
@@ -206,15 +238,7 @@ struct IslandView: View {
                 case .failed:
                     Image(systemName: "exclamationmark.circle").font(.system(size: 22)).foregroundStyle(.orange)
                 default:
-                    Circle().stroke(sky.opacity(0.22), lineWidth: 2)
-                    if !reduceMotion {
-                        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-                            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
-                            Circle().trim(from: 0, to: 0.30)
-                                .stroke(sky, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                                .rotationEffect(.degrees(turn * 360))
-                        }
-                    }
+                    SignalRing(color: sky, spinning: true)
                     Image(systemName: step == .checking ? "shield" : "arrow.up.right")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(sky)
                 }
@@ -223,15 +247,18 @@ struct IslandView: View {
                 .id(step.title).transition(.opacity)
             Spacer(minLength: 0)
             if case .failed = step {
-                Button("重试") { model.retryHandoff() }
-                    .foregroundStyle(.black).frame(width: 58, height: 28).background(sky, in: Capsule())
+                Button { model.retryHandoff() } label: {
+                    Text("重试").foregroundStyle(.black).frame(width: 58, height: 28)
+                        .background(sky, in: Capsule()).contentShape(Capsule())
+                }
                 Button { model.cancelPeek() } label: {
                     Image(systemName: "xmark").frame(width: 24, height: 28)
                 }.foregroundStyle(dim).accessibilityLabel("收起提醒，保留未读")
             } else if step == .checking || step == .launching {
-                Button("取消") { model.cancelHandoff() }
-                    .foregroundStyle(sky).frame(width: 58, height: 28).background(sky.opacity(0.12), in: Capsule())
-                    .accessibilityLabel("取消跳转，保留未读")
+                Button { model.cancelHandoff() } label: {
+                    Text("取消").foregroundStyle(sky).frame(width: 46, height: 28)
+                        .background(sky.opacity(0.12), in: Capsule()).contentShape(Capsule())
+                }.accessibilityLabel("取消跳转，保留未读")
             }
         }
         .font(.system(size: 12, weight: .semibold))
@@ -248,14 +275,7 @@ struct IslandView: View {
             Button { model.revealNotice() } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        Circle().stroke(accent.opacity(0.25), lineWidth: 2)
-                        if !reduceMotion, let end = model.expires {
-                            TimelineView(.periodic(from: .now, by: 0.08)) { context in
-                                Circle().trim(from: 0, to: max(0, min(1, end.timeIntervalSince(context.date) / 5)))
-                                    .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                            }
-                        }
+                        SignalRing(color: accent, expires: model.expires)
                         Image(systemName: focus ? "checkmark" : "bubble.left.fill")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
                     }.frame(width: 27, height: 27).accessibilityHidden(true)
@@ -265,8 +285,9 @@ struct IslandView: View {
                         .foregroundStyle(.black).frame(width: 58, height: 28).background(accent, in: Capsule())
                 }.contentShape(Rectangle())
             }
-            if kind == .results && model.unread.count == 1 && model.opening == nil {
-                Button { model.revealNotice(inClient: true) } label: {
+            if kind == .results && model.unread.count == 1 && model.opening == nil,
+               let item = model.sessions.first(where: { model.unread[$0.id] == $0.date }) {
+                Button { model.openResult(item) } label: {
                     Image(systemName: "arrow.up.right").foregroundStyle(sky)
                         .frame(width: 28, height: 28).background(sky.opacity(0.14), in: Circle())
                 }.accessibilityLabel("在 Codex 中打开").help("在 Codex 中打开")

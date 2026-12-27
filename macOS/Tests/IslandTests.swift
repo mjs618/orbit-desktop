@@ -289,7 +289,7 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
 
     let invalid = completed("无效目标", UUID(uuidString: "00000000-0000-0000-0000-000000000000")!)
     refresh([invalid])
-    model.revealNotice(inClient: true)
+    model.openResult(invalid)
     wait(0.55)
     precondition(model.notice == .handoff && model.opening == nil && !model.open && !window.isKeyWindow)
     precondition(model.phase == .failed("会话链接无效") && model.unread.count == 1)
@@ -302,7 +302,7 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     wait(0.35)
     print("PASS invalid handoff retains unread and panel")
 
-    // Use a controlled clock for interaction checks. ClientTests runs the actual desktop separately.
+    // Simulate delays for interaction checks. ClientTests runs the actual desktop separately.
     reel = MotionPreview()
     let request = completed("只在用户查看时出现")
     refresh([request])
@@ -362,13 +362,49 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     let again = completed("下一轮", request.id)
     refresh([again])
     wait(0.42)
-    model.revealNotice(inClient: true)
+    model.openResult(again)
     waitForLaunch()
     sendPointer(window, x: window.frame.width - 42, from: attached.barHeight + 23)
     wait(0.36)
     precondition(model.stage == .compact && model.opening == nil && model.unread[request.id] == again.date)
     precondition(attempts == 3)
     print("PASS private handoff, single flight, retry, cancellation and non-key return")
+
+    let original = completed("首次结果")
+    let second = completed("同时完成")
+    refresh([original, second])
+    model.openResult(original)
+    precondition(model.notice == .results && model.opening == nil && !model.open)
+    refresh([original])
+    model.openThread = { _, _, _ in .failed("无法打开 Codex 会话") }
+    model.openResult(original)
+    wait(0.25)
+    let replacement = completed("同一会话新一轮", original.id)
+    refresh([replacement, second])
+    model.retryHandoff()
+    precondition(model.notice == .results && model.unread.count == 2 && model.opening == nil)
+    refresh([replacement])
+    model.openResult(original)
+    precondition(model.notice == .results && !model.open)
+    model.openThread = { _, _, _ in
+        try? await Task.sleep(for: .milliseconds(180))
+        return .sent
+    }
+    model.openResult(replacement)
+    let concurrent = completed("启动期间完成")
+    refresh([replacement, concurrent])
+    model.clock = FocusClock(minutes: 15, deadline: Date())
+    model.tick(at: Date())
+    wait(0.35)
+    precondition(model.notice == .handoff && model.unread.count == 1 && model.phase == .sent)
+    model.cancelPeek()
+    precondition(model.notice == .focus)
+    model.cancelPeek()
+    precondition(model.notice == .results && model.unread[concurrent.id] == concurrent.date)
+    model.cancelPeek()
+    refresh([replacement, concurrent])
+    precondition(model.notice == nil && !model.open)
+    print("PASS stale click and retry preserve newer results, deferred notices appear once")
 }
 
 // App-local events exercise the SwiftUI button and its competing drag gesture.

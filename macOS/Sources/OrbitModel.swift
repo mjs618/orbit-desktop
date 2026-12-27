@@ -77,7 +77,8 @@ final class OrbitModel: ObservableObject {
     @Published var refreshing = false
     @Published private(set) var opening: UUID?
     @Published private(set) var phase = ThreadLink.Phase.checking
-    private var retryID: UUID?
+    private var retryTarget: (id: UUID, date: Date)?
+    private var pendingFocus = false
     private var linkTask: Task<Void, Never>?
     var openThread: @MainActor (UUID, URL, (ThreadLink.Phase) -> Void) async -> ThreadLink.Phase = ThreadLink.open
     private var navigation = 0
@@ -137,7 +138,11 @@ final class OrbitModel: ObservableObject {
             return
         }
         // Don't replace shortcut buttons under a user's pointer.
-        guard notice != .handoff, stage == .compact || notice != nil else { return }
+        if notice == .handoff {
+            if kind == .focus { pendingFocus = true }
+            return
+        }
+        guard stage == .compact || notice != nil else { return }
         if notice == .focus && kind == .results { return }
         let held = notice != nil && expires == nil
         notice = kind
@@ -157,20 +162,20 @@ final class OrbitModel: ObservableObject {
     private func clearNotice() {
         timeout?.cancel()
         expires = nil
-        retryID = nil
+        retryTarget = nil
+        pendingFocus = false
         notice = nil
     }
 
-    func revealNotice(inClient: Bool = false) {
+    func openResult(_ item: OrbitSession) {
+        guard notice == .results, opening == nil, unread.count == 1, unread[item.id] == item.date else { return }
+        clearNotice()
+        notice = .handoff
+        visit(item)
+    }
+
+    func revealNotice() {
         guard let kind = notice else { return }
-        if inClient, kind == .results, unread.count == 1,
-           let item = sessions.first(where: { unread[$0.id] == $0.date }) {
-            guard opening == nil else { return }
-            clearNotice()
-            notice = .handoff
-            visit(item)
-            return
-        }
         if kind == .focus { show(.focus); return }
         show(.sessions)
         guard kind == .results else { return }
@@ -210,9 +215,13 @@ final class OrbitModel: ObservableObject {
     }
 
     func cancelPeek() {
+        let resume = notice == .handoff || notice == .focus
+        let focus = pendingFocus && clock.finished
         clearNotice()
         dropping = false
         if !open { move(to: .compact) }
+        if focus { present(.focus) }
+        if resume { announceUnread() }
     }
 
     func show(_ page: SectionTab? = nil) {
@@ -281,8 +290,14 @@ final class OrbitModel: ObservableObject {
         if result != nil && next.isEmpty { onlyUnread = false }
         if sessions != items { sessions = items }
         if next.isEmpty && notice == .results { cancelPeek() }
+        announceUnread()
+    }
+
+    // A handoff or a timer may occupy the banner while the next result arrives.
+    private func announceUnread() {
+        guard notice != .handoff && notice != .focus else { return }
         var fresh = false
-        for (id, stamp) in next where stamp > max(announced[id] ?? .distantPast, alertsAfter) {
+        for (id, stamp) in unread where stamp > max(announced[id] ?? .distantPast, alertsAfter) {
             announced[id] = stamp
             fresh = true
         }
@@ -304,8 +319,11 @@ final class OrbitModel: ObservableObject {
     }
 
     func retryHandoff() {
-        guard notice == .handoff, let retryID,
-              let item = sessions.first(where: { $0.id == retryID }) else { cancelPeek(); return }
+        guard notice == .handoff, opening == nil, let target = retryTarget else { return }
+        guard let item = sessions.first(where: { $0.id == target.id && $0.date == target.date }) else {
+            cancelPeek()
+            return
+        }
         timeout?.cancel()
         expires = nil
         visit(item)
@@ -335,7 +353,7 @@ final class OrbitModel: ObservableObject {
             phase = result
             if result == .sent { acknowledge(item) }
             if notice == .handoff {
-                retryID = result == .sent ? nil : item.id
+                retryTarget = result == .sent ? nil : (item.id, item.date)
                 expireNotice(after: result == .sent ? 1 : 5)
                 return
             }
