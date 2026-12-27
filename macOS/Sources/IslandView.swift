@@ -302,6 +302,12 @@ struct IslandView: View {
                         .foregroundStyle(sky).frame(width: 66, height: 28)
                         .background(sky.opacity(0.12), in: Capsule()).contentShape(Capsule())
                 }.help("10 分钟后提醒全部未读").accessibilityLabel("10 分钟后提醒全部未读")
+            } else if saved {
+                Button { model.undoSnooze() } label: {
+                    Label("撤销", systemImage: "arrow.uturn.backward").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(sky).frame(width: 66, height: 28)
+                        .background(sky.opacity(0.12), in: Capsule()).contentShape(Capsule())
+                }.help("恢复这批未读和原来的到期提醒").accessibilityLabel("撤销本次稍后提醒")
             }
             if kind == .results && model.unread.count == 1 && model.opening == nil,
                let item = model.sessions.first(where: { model.unread[$0.id] == $0.date }) {
@@ -434,11 +440,15 @@ struct IslandView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(hits) { item in
-                            SessionRow(item: item, fresh: model.unread[item.id] == item.date,
-                                       due: model.isDue(item.id),
-                                       deadline: model.later[item.id], cancel: { model.remind(item, minutes: nil) },
-                                       opening: model.opening == item.id,
-                                       primary: { model.preview(item) }, open: { model.visit(item) })
+                            if model.changingDelay == item {
+                                delayPicker(item).frame(height: 52)
+                            } else {
+                                SessionRow(item: item, fresh: model.unread[item.id] == item.date,
+                                           due: model.isDue(item.id), deadline: model.later[item.id],
+                                           reschedule: { model.changingDelay = item }, cancel: { model.remind(item, minutes: nil) },
+                                           opening: model.opening == item.id,
+                                           primary: { model.preview(item) }, open: { model.visit(item) })
+                            }
                         }
                     }
                 }
@@ -446,9 +456,24 @@ struct IslandView: View {
         }
     }
 
+    private func delayPicker(_ item: OrbitSession) -> some View {
+        HStack(spacing: 8) {
+            Text(model.reading == nil ? item.title : "多久后提醒？").lineLimit(1)
+            Spacer(minLength: 0)
+            ForEach([10, 30, 60], id: \.self) { minutes in
+                Button { model.remind(item, minutes: minutes) } label: {
+                    Text("\(minutes) 分钟").foregroundStyle(sky).frame(width: 72, height: 29)
+                        .background(sky.opacity(0.12), in: Capsule()).contentShape(Capsule())
+                }.accessibilityLabel("\(minutes) 分钟后提醒")
+            }
+            Button { model.changingDelay = nil } label: {
+                Image(systemName: "xmark").foregroundStyle(dim).frame(width: 28, height: 29)
+            }.help("返回  Esc").accessibilityLabel("保留原设置")
+        }.font(.system(size: 12, weight: .medium))
+    }
+
     private func reader(_ item: OrbitSession) -> some View {
-        let remaining = model.unreadReplies.count
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button { model.reading = nil } label: { Image(systemName: "chevron.left").frame(width: 24, height: 24) }
                     .accessibilityLabel("返回会话")
@@ -470,31 +495,54 @@ struct IslandView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }.id(item.id.uuidString + String(item.date.timeIntervalSinceReferenceDate))
                 .transition(.opacity)
-            HStack(spacing: 10) {
-                if item.state == .completed && model.sessions.contains(where: { $0.id == item.id && $0.date == item.date }) {
+            Group {
+                if model.changingDelay == item { delayPicker(item) }
+                else { readingControls(item) }
+            }.frame(height: 29)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.changingDelay?.id)
+        }
+    }
+
+    private func readingControls(_ item: OrbitSession) -> some View {
+        let remaining = model.unreadReplies.count
+        let forward = model.canReadForward
+        return HStack(spacing: 8) {
+            if item.state == .completed && model.sessions.contains(where: { $0.id == item.id && $0.date == item.date }) {
+                HStack(spacing: 0) {
                     if let deadline = model.later[item.id] {
                         Button { model.remind(item, minutes: nil) } label: {
                             Label("取消 \(deadline, style: .time) 提醒", systemImage: "clock.fill")
+                                .frame(minWidth: 116, minHeight: 29).contentShape(Rectangle())
                         }.foregroundStyle(sky)
                     } else {
                         Button { model.remind(item, minutes: 10) } label: {
                             Label("10 分钟后提醒", systemImage: "clock")
+                                .frame(width: 116, height: 29).contentShape(Rectangle())
                         }.foregroundStyle(dim)
                     }
-                }
-                Spacer(minLength: 0)
-                if remaining > 0 {
-                    Button { model.readNext() } label: {
-                        HStack(spacing: 7) {
-                            Text("下一条未读 · \(remaining)")
-                            Image(systemName: "arrow.right")
-                        }.foregroundStyle(.black).padding(.horizontal, 13).frame(height: 29)
-                            .background(sky, in: Capsule()).contentShape(Capsule())
-                    }.help("阅读当前筛选中的下一条回复  ⌘]")
+                    Button { model.changingDelay = item } label: {
+                        Image(systemName: "chevron.down").foregroundStyle(sky).frame(width: 28, height: 29)
+                            .contentShape(Rectangle())
+                    }.help("选择或更改提醒时间").accessibilityLabel("选择或更改提醒时间")
                 }
             }
-            .font(.system(size: 12, weight: .medium)).frame(height: 29)
-        }
+            Spacer(minLength: 0)
+            if model.canReadPrevious {
+                Button { model.readPrevious() } label: {
+                    Label("上一条", systemImage: "arrow.left").frame(width: 78, height: 29)
+                        .background(.white.opacity(0.09), in: Capsule()).contentShape(Capsule())
+                }.help("回看上一条  ⌘[")
+            }
+            if forward || remaining > 0 {
+                Button { model.readNext() } label: {
+                    HStack(spacing: 7) {
+                        Text(forward ? "下一条" : "下一条未读 · \(remaining)")
+                        Image(systemName: "arrow.right")
+                    }.foregroundStyle(.black).padding(.horizontal, 13).frame(height: 29)
+                        .background(sky, in: Capsule()).contentShape(Capsule())
+                }.help(forward ? "回到刚才的回复  ⌘]" : "阅读当前筛选中的下一条回复  ⌘]")
+            }
+        }.font(.system(size: 12, weight: .medium))
     }
 
     private var fraction: CGFloat {
@@ -545,6 +593,7 @@ private struct SessionRow: View {
     let fresh: Bool
     let due: Bool
     let deadline: Date?
+    let reschedule: () -> Void
     let cancel: () -> Void
     let opening: Bool
     let primary: () -> Void
@@ -577,14 +626,18 @@ private struct SessionRow: View {
                 }.contentShape(Rectangle())
             }.help(item.reply == nil ? "在 Codex 中打开" : "预览回复")
             if let deadline {
-                Button(action: cancel) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "clock")
-                        Text(deadline, style: .time).monospacedDigit()
-                        Image(systemName: "xmark").font(.system(size: 9))
-                    }.font(.system(size: 11)).foregroundStyle(sky)
-                        .padding(.horizontal, 9).frame(height: 25).background(sky.opacity(0.1), in: Capsule())
-                }.help("取消提醒").accessibilityLabel("取消 \(deadline, style: .time) 提醒")
+                HStack(spacing: 0) {
+                    Button(action: reschedule) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "clock")
+                            Text(deadline, style: .time).monospacedDigit()
+                        }.padding(.leading, 10).frame(height: 28).contentShape(Rectangle())
+                    }.help("改期").accessibilityLabel("更改 \(deadline, style: .time) 的提醒")
+                    Button(action: cancel) {
+                        Image(systemName: "xmark").font(.system(size: 9)).frame(width: 27, height: 28)
+                            .contentShape(Rectangle())
+                    }.help("取消提醒").accessibilityLabel("取消 \(deadline, style: .time) 提醒")
+                }.font(.system(size: 11)).foregroundStyle(sky).background(sky.opacity(0.1), in: Capsule())
             }
             Button(action: open) {
                 Group {

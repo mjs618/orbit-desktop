@@ -22,7 +22,10 @@ final class IslandPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
            let model, model.open, let key = event.charactersIgnoringModifiers {
-            if key == "]", model.reading != nil { model.readNext(); return true }
+            if model.reading != nil && !event.isARepeat {
+                if key == "[" { model.readPrevious(); return true }
+                if key == "]" { model.readNext(); return true }
+            }
             if let number = Int(key), (1...3).contains(number) {
                 model.show(SectionTab.allCases[number - 1])
                 return true

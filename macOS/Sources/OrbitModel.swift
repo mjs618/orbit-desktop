@@ -75,7 +75,16 @@ final class OrbitModel: ObservableObject {
     @Published var onlyUnread = false
     @Published var onlyLater = false
     @Published private(set) var later = [UUID: Date]()
-    @Published var reading: OrbitSession?
+    @Published var changingDelay: OrbitSession?
+    @Published var reading: OrbitSession? {
+        didSet {
+            changingDelay = nil
+            if reading == nil { back.removeAll(); forward.removeAll() }
+        }
+    }
+    private typealias Position = (id: UUID, stamp: Date)
+    private var back = [Position]()
+    private var forward = [Position]()
     @Published var sessions = [OrbitSession]()
     @Published var missing = false
     @Published var refreshing = false
@@ -97,7 +106,7 @@ final class OrbitModel: ObservableObject {
     private let reader: SessionReader
     private var readThrough = [UUID: Date]()
     private var lastBaseline = Date()
-    private struct Reminder: Codable {
+    private struct Reminder: Codable, Equatable {
         let stamp: Date
         let deadline: Date
         var notified = false
@@ -105,6 +114,7 @@ final class OrbitModel: ObservableObject {
     private let defaults: UserDefaults?
     private let storeKey: String
     private var reminders = [String: Reminder]()
+    private var undoBatch = [String: (scheduled: Reminder, previous: Reminder?)]()
 
     private static func digest(_ value: String) -> String {
         Data(SHA256.hash(data: Data(value.utf8))).base64EncodedString()
@@ -146,9 +156,25 @@ final class OrbitModel: ObservableObject {
         return reminders[Self.digest(id.uuidString)]?.stamp == stamp
     }
 
+    private func reply(at position: Position) -> OrbitSession? {
+        sessions.first { $0.id == position.id && $0.date == position.stamp && $0.reply != nil }
+    }
+
+    var canReadPrevious: Bool { !back.isEmpty }
+    var canReadForward: Bool { !forward.isEmpty }
+
+    func readPrevious() {
+        guard let current = reading, let position = back.popLast(), let item = reply(at: position) else { return }
+        if reply(at: (current.id, current.date)) != nil { forward.append((current.id, current.date)) }
+        reading = item
+    }
+
     func readNext() {
-        guard reading != nil, let next = unreadReplies.first else { return }
-        preview(next)
+        guard let current = reading else { return }
+        let revisit = forward.popLast().flatMap { reply(at: $0) }
+        guard let next = revisit ?? unreadReplies.first else { return }
+        if current != next, reply(at: (current.id, current.date)) != nil { back.append((current.id, current.date)) }
+        if revisit != nil { reading = next } else { preview(next) }
     }
 
     var countdown: String {
@@ -211,6 +237,7 @@ final class OrbitModel: ObservableObject {
 
     private func clearNotice() {
         timeout?.cancel()
+        undoBatch.removeAll()
         expires = nil
         retryTarget = nil
         pendingFocus = false
@@ -266,7 +293,7 @@ final class OrbitModel: ObservableObject {
     }
 
     func cancelPeek() {
-        let resume = notice == .handoff || notice == .focus
+        let resume = notice == .handoff || notice == .focus || notice == .snoozed
         let focus = pendingFocus && clock.finished
         clearNotice()
         dropping = false
@@ -305,7 +332,8 @@ final class OrbitModel: ObservableObject {
     }
 
     func escape() {
-        if tab == .sessions && reading != nil { reading = nil }
+        if changingDelay != nil { changingDelay = nil }
+        else if tab == .sessions && reading != nil { reading = nil }
         else if tab == .sessions && !query.isEmpty { query = "" }
         else if tab == .sessions && onlyUnread { onlyUnread = false }
         else if tab == .sessions && onlyLater { onlyLater = false }
@@ -334,17 +362,35 @@ final class OrbitModel: ObservableObject {
 
     func snooze(_ snapshot: [UUID: Date], at date: Date = Date()) {
         guard notice == .results, !snapshot.isEmpty, unread == snapshot else { return }
+        undoBatch.removeAll()
         for (id, stamp) in snapshot {
-            reminders[Self.digest(id.uuidString)] = Reminder(stamp: stamp, deadline: date.addingTimeInterval(600))
+            let key = Self.digest(id.uuidString)
+            let scheduled = Reminder(stamp: stamp, deadline: date.addingTimeInterval(600))
+            undoBatch[key] = (scheduled, reminders[key])
+            reminders[key] = scheduled
         }
         saveReminders()
         notice = .snoozed
         apply(sessions, since: lastBaseline, at: date)
-        if expires != nil { expireNotice(after: 2) }
+        if expires != nil { expireNotice() }
+    }
+
+    func undoSnooze(at date: Date = Date()) {
+        guard notice == .snoozed, !undoBatch.isEmpty else { return }
+        // A result may already have been due before the batch was postponed.
+        for (key, value) in undoBatch where reminders[key] == value.scheduled {
+            reminders[key] = value.previous
+        }
+        undoBatch.removeAll()
+        saveReminders()
+        notice = .results
+        apply(sessions, since: lastBaseline, at: date)
+        if expires != nil { expireNotice() }
     }
 
     func remind(_ item: OrbitSession, minutes: Int?, at date: Date = Date()) {
-        guard item.state == .completed, sessions.contains(where: { $0.id == item.id && $0.date == item.date }) else {
+        changingDelay = nil
+        guard item.state == .completed, sessions.contains(where: { $0.id == item.id && $0.date == item.date && $0.state == .completed }) else {
             tell("会话已更新，请返回列表")
             return
         }
@@ -383,14 +429,19 @@ final class OrbitModel: ObservableObject {
         if result != nil && pending.isEmpty { onlyLater = false }
         if unread != next { unread = next }
         if result != nil && next.isEmpty { onlyUnread = false }
-        if sessions != items { sessions = items }
+        if sessions != items {
+            sessions = items
+            back = back.filter { reply(at: $0) != nil }
+            forward = forward.filter { reply(at: $0) != nil }
+        }
+        if let item = changingDelay, !items.contains(item) { changingDelay = nil }
         if (next.isEmpty && notice == .results) || (pending.isEmpty && notice == .snoozed) { cancelPeek() }
         announceUnread()
     }
 
     // A handoff or a timer may occupy the banner while the next result arrives.
     private func announceUnread() {
-        guard notice != .handoff && notice != .focus else { return }
+        guard notice != .handoff && notice != .focus && notice != .snoozed else { return }
         var fresh = false
         var changed = false
         for (id, stamp) in unread {
