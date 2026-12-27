@@ -420,6 +420,105 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     refresh([replacement, concurrent])
     precondition(model.notice == nil && !model.open)
     print("PASS stale click and retry preserve newer results, deferred notices appear once")
+
+    model.clock = FocusClock()
+    let plan = completed("山顶观星 · 集合安排")
+    let gear = completed("山顶观星 · 器材清单")
+    let route = completed("山顶观星 · 步道路线")
+    let extra = completed("城市书展排班")
+    let linkOnly = OrbitSession(id: UUID(), title: "山顶观星 · 归档", project: "星空计划",
+                                date: Date(), state: .completed, reply: nil)
+    refresh([plan])
+    let stale = model.unread
+    refresh([plan, gear])
+    model.snooze(stale)
+    precondition(model.later.isEmpty && model.unread.count == 2)
+    wait(0.45)
+    sendPointer(window, x: window.frame.width - 81, from: attached.barHeight + 23)
+    wait(0.05)
+    precondition(model.notice == .snoozed && model.unread.isEmpty && model.later.count == 2)
+    try capture("snoozed")
+    sendPointer(window, x: 110, from: attached.barHeight + 23)
+    try capture("later")
+    precondition(model.open && model.onlyLater && model.filtered.count == 2)
+    let deadline = model.later[plan.id]!
+    model.close()
+    wait(0.35)
+    model.tick(at: deadline.addingTimeInterval(-1))
+    precondition(model.unread.isEmpty)
+    model.tick(at: deadline)
+    precondition(model.notice == .results && model.unread.count == 2 && model.later.isEmpty)
+    model.cancelPeek()
+    model.apply([plan, gear], since: baseline, at: deadline)
+    precondition(model.notice == nil)
+    print("PASS pointer snooze, manage, wake once and stale batch guard")
+
+    model.apply([plan, linkOnly, gear, extra, route], since: baseline, at: deadline)
+    model.show(.sessions)
+    model.query = "山顶"
+    model.onlyUnread = true
+    model.preview(plan)
+    precondition(model.unreadReplies == [gear, route])
+    try capture("queue")
+    sendPointer(window, x: window.frame.width - 78, from: window.frame.height - 30)
+    wait(0.25)
+    precondition(model.reading == gear && model.unreadReplies == [route])
+    let nextKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
+                                   windowNumber: window.windowNumber, context: nil, characters: "]",
+                                   charactersIgnoringModifiers: "]", isARepeat: false, keyCode: 30)!
+    precondition(window.performKeyEquivalent(with: nextKey) && model.reading == route)
+    model.readNext()
+    precondition(model.reading == route && model.unread.count == 2 && model.opening == nil)
+    wait(0.25)
+    sendPointer(window, x: 67, from: window.frame.height - 30)
+    wait(0.20)
+    precondition(model.later[route.id] != nil)
+    sendPointer(window, x: 67, from: window.frame.height - 30)
+    wait(0.20)
+    precondition(model.later.isEmpty)
+    escape()
+    precondition(model.filtered == [linkOnly] && model.query == "山顶")
+    model.close()
+    print("PASS filtered next reply by click and shortcut, skip links, cancel and return")
+
+    let suite = "Orbit.tests." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    let start = Date()
+    let end = start.addingTimeInterval(600)
+    let saved = OrbitModel(layout: attached, home: home, defaults: store)
+    saved.apply([plan, gear], since: start)
+    saved.remind(plan, minutes: 10, at: start)
+    saved.remind(gear, minutes: 10, at: start)
+    let domain = store.persistentDomain(forName: suite)!
+    let payload = try PropertyListSerialization.propertyList(from: domain.values.first as! Data, format: nil)
+    let fields = String(describing: payload) + domain.keys.joined()
+    for value in [home.path, plan.id.uuidString, plan.title, plan.project, plan.reply!] {
+        precondition(!fields.contains(value))
+    }
+    let restored = OrbitModel(layout: attached, home: home, defaults: store)
+    restored.apply(nil, since: start)
+    restored.apply([plan, gear], since: start, at: start)
+    precondition(restored.later.count == 2 && restored.unread.isEmpty)
+    let updated = completed("新一轮", gear.id)
+    restored.apply([plan, updated], since: start)
+    restored.remind(gear, minutes: 10)
+    precondition(restored.later.count == 1 && restored.unread[gear.id] == updated.date)
+    restored.cancelPeek()
+    restored.tick(at: end)
+    precondition(restored.unread.count == 2 && restored.notice == .results)
+    let reopened = OrbitModel(layout: attached, home: home, defaults: store)
+    reopened.apply([plan, updated], since: end, at: end)
+    precondition(reopened.unread == [plan.id: plan.date] && reopened.notice == nil)
+    reopened.preview(plan)
+    precondition(store.persistentDomain(forName: suite)?.isEmpty != false)
+    reopened.remind(plan, minutes: 10, at: start)
+    reopened.alertsEnabled = false
+    reopened.tick(at: end)
+    reopened.alertsEnabled = true
+    reopened.apply([plan], since: end, at: end)
+    precondition(reopened.notice == nil && reopened.unread.count == 1)
+    print("PASS private reminder restore, newer round, read receipt and mute")
 }
 
 // App-local events exercise the SwiftUI button and its competing drag gesture.

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -48,7 +49,7 @@ struct FocusClock {
 
 @MainActor
 final class OrbitModel: ObservableObject {
-    enum Notice { case results, focus, sample, handoff }
+    enum Notice { case results, snoozed, focus, sample, handoff }
     @Published private(set) var notice: Notice?
     @Published private(set) var expires: Date?
     private var timeout: Task<Void, Never>?
@@ -72,6 +73,8 @@ final class OrbitModel: ObservableObject {
     @Published private(set) var tab = SectionTab.sessions
     @Published var query = ""
     @Published var onlyUnread = false
+    @Published var onlyLater = false
+    @Published private(set) var later = [UUID: Date]()
     @Published var reading: OrbitSession?
     @Published var sessions = [OrbitSession]()
     @Published var missing = false
@@ -93,18 +96,54 @@ final class OrbitModel: ObservableObject {
     private let launched = Date()
     private let reader: SessionReader
     private var readThrough = [UUID: Date]()
+    private var lastBaseline = Date()
+    private struct Reminder: Codable {
+        let stamp: Date
+        let deadline: Date
+        var notified = false
+    }
+    private let defaults: UserDefaults?
+    private let storeKey: String
+    private var reminders = [String: Reminder]()
 
-    init(layout: IslandLayout, home: URL) {
+    private static func digest(_ value: String) -> String {
+        Data(SHA256.hash(data: Data(value.utf8))).base64EncodedString()
+    }
+
+    private func saveReminders() {
+        guard let defaults else { return }
+        if reminders.isEmpty { defaults.removeObject(forKey: storeKey) }
+        else if let data = try? PropertyListEncoder().encode(reminders) { defaults.set(data, forKey: storeKey) }
+    }
+
+    init(layout: IslandLayout, home: URL, defaults: UserDefaults? = nil) {
         self.layout = layout
         reader = SessionReader(home: home)
+        self.defaults = defaults
+        storeKey = "OrbitLater." + Self.digest(home.standardizedFileURL.path)
+        if let data = defaults?.data(forKey: storeKey),
+           let saved = try? PropertyListDecoder().decode([String: Reminder].self, from: data) {
+            reminders = saved
+        }
     }
 
     var filtered: [OrbitSession] {
         let terms = query.split(whereSeparator: \.isWhitespace)
-        return sessions.filter { item in
+        let hits = sessions.filter { item in
             (!onlyUnread || unread[item.id] == item.date) &&
+                (!onlyLater || later[item.id] != nil) &&
                 terms.allSatisfy { (item.title + " " + item.project).localizedCaseInsensitiveContains(String($0)) }
         }
+        return onlyLater ? hits.sorted { (later[$0.id] ?? .distantFuture) < (later[$1.id] ?? .distantFuture) } : hits
+    }
+
+    var unreadReplies: [OrbitSession] {
+        filtered.filter { unread[$0.id] == $0.date && $0.reply != nil }
+    }
+
+    func readNext() {
+        guard reading != nil, let next = unreadReplies.first else { return }
+        preview(next)
     }
 
     var countdown: String {
@@ -118,6 +157,9 @@ final class OrbitModel: ObservableObject {
     }
 
     func tick(at date: Date) {
+        if later.values.contains(where: { $0 <= date }) {
+            apply(sessions, since: lastBaseline, at: date)
+        }
         guard clock.deadline != nil else { return }
         now = date
         if clock.seconds(at: date) == 0 {
@@ -179,6 +221,7 @@ final class OrbitModel: ObservableObject {
         guard let kind = notice else { return }
         if kind == .focus { show(.focus); return }
         show(.sessions)
+        if kind == .snoozed { onlyLater = !later.isEmpty; return }
         guard kind == .results else { return }
         onlyUnread = !unread.isEmpty
         guard onlyUnread, unread.count == 1, let item = filtered.first else { return }
@@ -249,6 +292,7 @@ final class OrbitModel: ObservableObject {
     func clearDetail() {
         query = ""
         onlyUnread = false
+        onlyLater = false
         reading = nil
         message = ""
     }
@@ -257,6 +301,7 @@ final class OrbitModel: ObservableObject {
         if tab == .sessions && reading != nil { reading = nil }
         else if tab == .sessions && !query.isEmpty { query = "" }
         else if tab == .sessions && onlyUnread { onlyUnread = false }
+        else if tab == .sessions && onlyLater { onlyLater = false }
         else { close() }
     }
 
@@ -280,17 +325,59 @@ final class OrbitModel: ObservableObject {
         }
     }
 
-    func apply(_ result: [OrbitSession]?, since: Date) {
+    func snooze(_ snapshot: [UUID: Date], at date: Date = Date()) {
+        guard notice == .results, !snapshot.isEmpty, unread == snapshot else { return }
+        for (id, stamp) in snapshot {
+            reminders[Self.digest(id.uuidString)] = Reminder(stamp: stamp, deadline: date.addingTimeInterval(600))
+        }
+        saveReminders()
+        notice = .snoozed
+        apply(sessions, since: lastBaseline, at: date)
+        if expires != nil { expireNotice(after: 2) }
+    }
+
+    func remind(_ item: OrbitSession, minutes: Int?, at date: Date = Date()) {
+        guard item.state == .completed, sessions.contains(where: { $0.id == item.id && $0.date == item.date }) else {
+            tell("会话已更新，请返回列表")
+            return
+        }
+        let key = Self.digest(item.id.uuidString)
+        reminders[key] = minutes.map { Reminder(stamp: item.date, deadline: date.addingTimeInterval(Double($0) * 60)) }
+        saveReminders()
+        apply(sessions, since: lastBaseline, at: date)
+    }
+
+    func apply(_ result: [OrbitSession]?, since: Date, at date: Date = Date()) {
+        lastBaseline = since
         missing = result == nil
         let items = result ?? []
         var next = [UUID: Date]()
-        for item in items where item.state == .completed && item.date > (readThrough[item.id] ?? since) {
-            next[item.id] = item.date
+        var pending = [UUID: Date]()
+        let before = reminders.count
+        reminders = reminders.filter { $0.value.deadline > date.addingTimeInterval(-7 * 86400) }
+        for item in items {
+            if !reminders.isEmpty {
+                let key = Self.digest(item.id.uuidString)
+                if let saved = reminders[key] {
+                    if item.state != .updated && item.date > saved.stamp { reminders.removeValue(forKey: key) }
+                    else if item.state == .completed && item.date == saved.stamp {
+                        if saved.deadline > date { pending[item.id] = saved.deadline }
+                        else { next[item.id] = item.date }
+                        continue
+                    }
+                }
+            }
+            if item.state == .completed && item.date > (readThrough[item.id] ?? since) {
+                next[item.id] = item.date
+            }
         }
+        if before != reminders.count { saveReminders() }
+        if later != pending { later = pending }
+        if result != nil && pending.isEmpty { onlyLater = false }
         if unread != next { unread = next }
         if result != nil && next.isEmpty { onlyUnread = false }
         if sessions != items { sessions = items }
-        if next.isEmpty && notice == .results { cancelPeek() }
+        if (next.isEmpty && notice == .results) || (pending.isEmpty && notice == .snoozed) { cancelPeek() }
         announceUnread()
     }
 
@@ -298,15 +385,28 @@ final class OrbitModel: ObservableObject {
     private func announceUnread() {
         guard notice != .handoff && notice != .focus else { return }
         var fresh = false
-        for (id, stamp) in unread where stamp > max(announced[id] ?? .distantPast, alertsAfter) {
+        var changed = false
+        for (id, stamp) in unread {
+            let key = Self.digest(id.uuidString)
+            if let saved = reminders[key], saved.stamp == stamp {
+                guard !saved.notified else { continue }
+                reminders[key]?.notified = true
+                changed = true
+            } else if stamp <= max(announced[id] ?? .distantPast, alertsAfter) { continue }
             announced[id] = stamp
             fresh = true
         }
+        if changed { saveReminders() }
         if fresh { present(.results) }
     }
 
     func acknowledge(_ item: OrbitSession) {
         if unread[item.id] == item.date {
+            let key = Self.digest(item.id.uuidString)
+            if reminders[key]?.stamp == item.date {
+                reminders.removeValue(forKey: key)
+                saveReminders()
+            }
             readThrough[item.id] = item.date
             unread.removeValue(forKey: item.id)
             if unread.isEmpty { onlyUnread = false }

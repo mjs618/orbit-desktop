@@ -274,22 +274,31 @@ struct IslandView: View {
 
     private func banner(_ kind: OrbitModel.Notice) -> some View {
         let focus = kind == .focus
+        let saved = kind == .snoozed
+        let snapshot = model.unread
         let accent = focus ? Color.mint : sky
-        let title = focus ? "专注结束，休息一下" :
-            kind == .sample ? "提醒测试 · 点击查看会话" : "\(model.unread.count) 条新结果"
+        let title = saved ? "10 分钟后提醒" : focus ? "专注结束，休息一下" :
+            kind == .sample ? "提醒测试 · 点击查看会话" : "\(snapshot.count) 条新结果"
         return HStack(spacing: 10) {
             Button { model.revealNotice() } label: {
                 HStack(spacing: 10) {
                     ZStack {
                         SignalRing(color: accent, expires: model.expires, reduceMotion: model.reduceMotion)
-                        Image(systemName: focus ? "checkmark" : "bubble.left.fill")
+                        Image(systemName: saved ? "clock.fill" : focus ? "checkmark" : "bubble.left.fill")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
                     }.frame(width: 27, height: 27).accessibilityHidden(true)
                     Text(title).font(.system(size: 14, weight: .medium)).lineLimit(1)
                     Spacer(minLength: 0)
-                    Text(focus ? "专注" : "查看").font(.system(size: 12, weight: .semibold))
+                    Text(saved ? "管理" : focus ? "专注" : "查看").font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.black).frame(width: 58, height: 28).background(accent, in: Capsule())
                 }.contentShape(Rectangle())
+            }
+            if kind == .results {
+                Button { model.snooze(snapshot) } label: {
+                    Label("10 分", systemImage: "clock").font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(sky).frame(width: 66, height: 28)
+                        .background(sky.opacity(0.12), in: Capsule()).contentShape(Capsule())
+                }.help("10 分钟后提醒全部新结果").accessibilityLabel("10 分钟后提醒全部新结果")
             }
             if kind == .results && model.unread.count == 1 && model.opening == nil,
                let item = model.sessions.first(where: { model.unread[$0.id] == $0.date }) {
@@ -300,7 +309,7 @@ struct IslandView: View {
             }
             Button { model.cancelPeek() } label: {
                 Image(systemName: "xmark").foregroundStyle(dim).frame(width: 24, height: 28)
-            }.accessibilityLabel("收起提醒，保留未读")
+            }.accessibilityLabel(saved ? "收起提示" : "收起提醒，保留未读")
         }
         .padding(.leading, 20).padding(.trailing, 14)
     }
@@ -381,15 +390,23 @@ struct IslandView: View {
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(dim)
-                TextField(model.onlyUnread ? "在新结果中搜索" : "搜索会话或项目", text: $model.query)
+                TextField(model.onlyLater ? "在稍后提醒中搜索" : model.onlyUnread ? "在新结果中搜索" : "搜索会话或项目", text: $model.query)
                     .textFieldStyle(.plain)
                     .onSubmit { if let first = hits.first { model.preview(first) } }
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundStyle(dim).accessibilityLabel("清空搜索")
                 }
+                if !model.later.isEmpty {
+                    Button { model.onlyUnread = false; model.onlyLater.toggle() } label: {
+                        Label("\(model.later.count)", systemImage: model.onlyLater ? "clock.fill" : "clock")
+                            .font(.system(size: 12, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(model.onlyLater ? sky : dim).frame(height: 24)
+                    }.help(model.onlyLater ? "显示全部会话" : "只看稍后提醒")
+                        .accessibilityLabel(model.onlyLater ? "显示全部会话" : "稍后提醒 \(model.later.count) 条")
+                }
                 if !model.unread.isEmpty {
-                    Button { model.onlyUnread.toggle() } label: {
+                    Button { model.onlyLater = false; model.onlyUnread.toggle() } label: {
                         Image(systemName: model.onlyUnread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                             .foregroundStyle(model.onlyUnread ? sky : dim).frame(width: 20, height: 24)
                     }.help(model.onlyUnread ? "显示全部会话" : "只看新结果")
@@ -415,6 +432,7 @@ struct IslandView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(hits) { item in
                             SessionRow(item: item, fresh: model.unread[item.id] == item.date,
+                                       deadline: model.later[item.id], cancel: { model.remind(item, minutes: nil) },
                                        opening: model.opening == item.id,
                                        primary: { model.preview(item) }, open: { model.visit(item) })
                         }
@@ -425,7 +443,8 @@ struct IslandView: View {
     }
 
     private func reader(_ item: OrbitSession) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let remaining = model.unreadReplies.count
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button { model.reading = nil } label: { Image(systemName: "chevron.left").frame(width: 24, height: 24) }
                     .accessibilityLabel("返回会话")
@@ -445,7 +464,32 @@ struct IslandView: View {
             ScrollView {
                 Text(verbatim: item.reply ?? "").textSelection(.enabled).font(.system(size: 14)).lineSpacing(5)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }.id(item.id.uuidString + String(item.date.timeIntervalSinceReferenceDate))
+                .transition(.opacity)
+            HStack(spacing: 10) {
+                if item.state == .completed && model.sessions.contains(where: { $0.id == item.id && $0.date == item.date }) {
+                    if let deadline = model.later[item.id] {
+                        Button { model.remind(item, minutes: nil) } label: {
+                            Label("取消 \(deadline, style: .time) 提醒", systemImage: "clock.fill")
+                        }.foregroundStyle(sky)
+                    } else {
+                        Button { model.remind(item, minutes: 10) } label: {
+                            Label("10 分钟后提醒", systemImage: "clock")
+                        }.foregroundStyle(dim)
+                    }
+                }
+                Spacer(minLength: 0)
+                if remaining > 0 {
+                    Button { model.readNext() } label: {
+                        HStack(spacing: 7) {
+                            Text("下一条未读 · \(remaining)")
+                            Image(systemName: "arrow.right")
+                        }.foregroundStyle(.black).padding(.horizontal, 13).frame(height: 29)
+                            .background(sky, in: Capsule()).contentShape(Capsule())
+                    }.help("阅读当前筛选中的下一条回复  ⌘]")
+                }
             }
+            .font(.system(size: 12, weight: .medium)).frame(height: 29)
         }
     }
 
@@ -495,6 +539,8 @@ struct IslandView: View {
 private struct SessionRow: View {
     let item: OrbitSession
     let fresh: Bool
+    let deadline: Date?
+    let cancel: () -> Void
     let opening: Bool
     let primary: () -> Void
     let open: () -> Void
@@ -517,12 +563,24 @@ private struct SessionRow: View {
                         }.font(.system(size: 11))
                     }
                     Spacer(minLength: 0)
-                    Text(item.date, format: Calendar.current.isDateInToday(item.date)
+                    if deadline == nil {
+                        Text(item.date, format: Calendar.current.isDateInToday(item.date)
                             ? .dateTime.hour(.twoDigits(amPM: .omitted)).minute()
                             : .dateTime.month(.defaultDigits).day())
-                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(dim)
+                            .font(.system(size: 11)).monospacedDigit().foregroundStyle(dim)
+                    }
                 }.contentShape(Rectangle())
             }.help(item.reply == nil ? "在 Codex 中打开" : "预览回复")
+            if let deadline {
+                Button(action: cancel) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "clock")
+                        Text(deadline, style: .time).monospacedDigit()
+                        Image(systemName: "xmark").font(.system(size: 9))
+                    }.font(.system(size: 11)).foregroundStyle(sky)
+                        .padding(.horizontal, 9).frame(height: 25).background(sky.opacity(0.1), in: Capsule())
+                }.help("取消提醒").accessibilityLabel("取消 \(deadline, style: .time) 提醒")
+            }
             Button(action: open) {
                 Group {
                     if opening { ProgressView().controlSize(.small) }

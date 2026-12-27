@@ -21,10 +21,12 @@ final class IslandPanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           model?.open == true, let key = event.charactersIgnoringModifiers, let number = Int(key),
-           (1...3).contains(number) {
-            model?.show(SectionTab.allCases[number - 1])
-            return true
+           let model, model.open, let key = event.charactersIgnoringModifiers {
+            if key == "]", model.reading != nil { model.readNext(); return true }
+            if let number = Int(key), (1...3).contains(number) {
+                model.show(SectionTab.allCases[number - 1])
+                return true
+            }
         }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            let key = event.charactersIgnoringModifiers?.lowercased(),
@@ -67,7 +69,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
         let configured = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? ""
         let home = configured.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
             : URL(fileURLWithPath: (configured as NSString).expandingTildeInPath, isDirectory: true)
-        install(layout: layout, home: home)
+        install(layout: layout, home: home, defaults: .standard)
         model.hoverEnabled = !UserDefaults.standard.bool(forKey: "disableHover")
         model.alertsEnabled = !UserDefaults.standard.bool(forKey: "disableNotices")
         installMenu()
@@ -112,8 +114,8 @@ final class IslandController: NSObject, NSApplicationDelegate {
         timer = beat
     }
 
-    func install(layout: IslandLayout, home: URL) {
-        model = OrbitModel(layout: layout, home: home)
+    func install(layout: IslandLayout, home: URL, defaults: UserDefaults? = nil) {
+        model = OrbitModel(layout: layout, home: home, defaults: defaults)
         panel = IslandPanel(contentRect: layout.rect(.compact), styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isOpaque = false
