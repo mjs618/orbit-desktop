@@ -5,19 +5,23 @@ enum IslandStage: CaseIterable { case compact, peek, expanded }
 struct IslandMotion {
     let from: CGRect
     let to: CGRect
-    var duration: Double { to.height < from.height ? 0.20 : to.height - from.height > 100 ? 0.34 : 0.24 }
+    var duration: Double {
+        if max(abs(to.height - from.height), abs(to.width - from.width)) <= 18 { return 0.10 }
+        return to.height < from.height ? 0.20 : to.height - from.height > 100 ? 0.34 : 0.24
+    }
 
-    // A short damped settle when opening. Keep the camera edge stationary.
+    // Spread the wings first and retract them last. Round edges together to keep the camera centered.
     func frame(at seconds: Double) -> CGRect {
         if seconds <= 0 { return from }
         if seconds >= duration { return to }
         let t = seconds / duration
-        let amount = to.height > from.height
-            ? 1 - exp(-8 * t) * (cos(6 * t) + 8 / 6.0 * sin(6 * t))
-            : t * t * (3 - 2 * t)
-        let w = (from.width + (to.width - from.width) * amount).rounded()
-        let h = (from.height + (to.height - from.height) * amount).rounded()
-        return CGRect(x: (to.midX - w / 2).rounded(), y: to.maxY - h, width: w, height: h)
+        let p = to.height > from.height ? t * (2 - t) : t
+        let depth = p * p * (3 - 2 * p)
+        let spread = to.width > from.width ? depth * (2 - depth) : depth * depth
+        let x = from.minX + ((to.minX - from.minX) * spread).rounded()
+        let right = from.maxX + ((to.maxX - from.maxX) * spread).rounded()
+        let h = (from.height + (to.height - from.height) * depth).rounded()
+        return CGRect(x: x, y: to.maxY - h, width: right - x, height: h)
     }
 }
 

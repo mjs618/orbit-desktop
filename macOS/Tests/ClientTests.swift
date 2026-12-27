@@ -45,33 +45,33 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
     precondition(panel.isVisible && panel.frame == layout.rect(.peek))
     print("PASS visible non-key island after real CLI completion in \(Int(appeared.timeIntervalSince(item.date) * 1000)) ms")
     print("PASS Orbit located the completed Codex session and built its exact link")
-    // A normal user already has the client open. Start it in the same isolated home.
-    let configuration = NSWorkspace.OpenConfiguration()
-    configuration.environment = ["CODEX_HOME": home.path]
-    var started: NSRunningApplication?
-    var failed = false
-    NSWorkspace.shared.openApplication(at: app, configuration: configuration) { process, error in
-        if let error { print("INFO app start error \((error as NSError).code)") }
-        started = process
-        failed = error != nil
+    func clients() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: ThreadLink.bundleID).filter { !$0.isTerminated }
     }
-    precondition(until(75) { failed || started?.isFinishedLaunching == true }, "Desktop did not finish launching")
-    precondition(!failed && started?.bundleIdentifier == ThreadLink.bundleID, "Unable to start the verified desktop")
-    print("PASS verified OpenAI desktop launched with the isolated session home")
-    panel.orderFrontRegardless()
-    precondition(model.notice == .results && !panel.isKeyWindow, "Notice interrupted during startup")
+    let expected = app.resolvingSymlinksInPath().path
+    let registered = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ThreadLink.bundleID)
+    print("INFO registered \(registered != nil), selected isolated copy \(registered?.resolvingSymlinksInPath().path == expected)")
+    precondition(clients().isEmpty && !panel.isKeyWindow && model.notice == .results)
+    print("PASS no Codex process before native notice click")
+    let start = ProcessInfo.processInfo.systemUptime
     sendPointer(panel, x: panel.frame.width - 62, from: layout.barHeight + 23)
     precondition(until(2) { model.opening == item.id || !model.message.isEmpty || model.unread.isEmpty },
                  "Notice click missed its target")
-    let end = Date().addingTimeInterval(45)
-    while model.opening != nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    precondition(until(120) { model.opening == nil }, "Cold start timed out")
     print("INFO handoff pending \(model.opening != nil), unread \(model.unread.count), open \(model.open), feedback \(!model.message.isEmpty)")
     precondition(model.opening == nil && model.unread.isEmpty && !model.open, "Official desktop dispatch failed")
-    let clients = NSRunningApplication.runningApplications(withBundleIdentifier: ThreadLink.bundleID)
-    guard let client = clients.first(where: { $0.processIdentifier == started?.processIdentifier })
+    guard clients().count == 1, let client = clients().first,
+          client.bundleURL?.resolvingSymlinksInPath().path == expected, client.isFinishedLaunching
         else { throw CocoaError(.executableNotLoadable) }
     defer { client.terminate() }
-    print("PASS native session handoff to the verified running OpenAI desktop process")
+    print("PASS cold handoff to the signed desktop in \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+    defer {
+        model.show(.sessions)
+        model.visit(item)
+        precondition(until(90) { model.opening == nil } && !model.open && model.message.isEmpty)
+        precondition(!client.isTerminated && clients().map(\.processIdentifier) == [client.processIdentifier])
+        print("PASS native session handoff to the verified running OpenAI desktop process")
+    }
     // Never request extra permissions on the runner. Only test a positive text match.
     guard AXIsProcessTrusted() else {
         print("INFO desktop view unconfirmed: accessibility unavailable")
