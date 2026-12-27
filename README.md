@@ -1,6 +1,6 @@
-# Orbit for Mac · 灵动岛预览版
+# Orbit for Mac 0.3 · 灵动岛提醒
 
-此分支新增 [macOS 原生程序](macOS/README.md)。点击屏幕顶部的小星球，即可查看本地 Codex 会话、暂存文件或开始专注。带刘海的 Mac 会为摄像头留出空间，其他屏幕使用菜单栏下方的胶囊。
+此分支新增 [macOS 原生程序](macOS/README.md)。会话完成时，灵动岛只显示新结果数量，点击可预览或跳转。菜单栏的“试播提醒”可以检查显示效果。带刘海的 Mac 会为摄像头留出空间，其他屏幕使用菜单栏下方的胶囊。
 
 在 GitHub Actions 中选择本分支的成功构建，下载 `Orbit-Mac`。也可在 Mac 上运行 `bash macOS/build.sh` 自行构建。下方是仓库原有的 Windows 版说明。
 

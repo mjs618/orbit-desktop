@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 MARK = "ORBIT_LOCAL_SESSION_730"
@@ -20,6 +20,7 @@ class LocalResponse(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        print("INFO local response requested", flush=True)
         self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -43,7 +44,7 @@ def client(exe, root, endpoint):
                HTTPS_PROXY=f"http://{HOST}:1", HTTP_PROXY=f"http://{HOST}:1", NO_PROXY=HOST)
     with subprocess.Popen([exe, "app-server"], cwd=root, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8") as proc:
-        timeout = threading.Timer(45, proc.kill)
+        timeout = threading.Timer(32, proc.kill)
         timeout.start()
 
         def receive(method=None):
@@ -56,6 +57,7 @@ def client(exe, root, endpoint):
             raise RuntimeError()
 
         def call(method, **params):
+            print("INFO fixture " + method, flush=True)
             print(json.dumps({"id": 1, "method": method, "params": params}), file=proc.stdin, flush=True)
             return receive()
 
@@ -91,7 +93,7 @@ def run():
         else:
             raise TimeoutError()
     config = home / "config.toml"
-    with HTTPServer((HOST, 0), LocalResponse) as http:
+    with ThreadingHTTPServer((HOST, 0), LocalResponse) as http:
         http.handle_error = lambda *_: None
         threading.Thread(target=http.serve_forever, daemon=True).start()
         endpoint = f"http://{HOST}:{http.server_port}/v1"
@@ -136,4 +138,4 @@ if __name__ == "__main__":
         run()
     except Exception as error:
         sys.exit("FAIL isolated Codex fixture: " + type(error).__name__)
-    print("PASS Codex local turn, disk completion and fresh-process resume of matching ID and reply")
+    print("PASS Codex local turn, disk completion and fresh-process resume of matching ID and reply", flush=True)

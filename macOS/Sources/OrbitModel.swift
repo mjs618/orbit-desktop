@@ -269,7 +269,7 @@ final class OrbitModel: ObservableObject {
         if sessions != items { sessions = items }
         if next.isEmpty && notice == .results { cancelPeek() }
         var fresh = false
-        for (id, stamp) in next where stamp > (announced[id] ?? alertsAfter) && stamp > alertsAfter {
+        for (id, stamp) in next where stamp > max(announced[id] ?? .distantPast, alertsAfter) {
             announced[id] = stamp
             fresh = true
         }
@@ -291,14 +291,14 @@ final class OrbitModel: ObservableObject {
     }
 
     func visit(_ item: OrbitSession) {
-        guard opening == nil else { return }
+        guard opening == nil else { tell("正在打开会话，请稍候"); return }
         let page = navigation
         let detail = reading
         opening = item.id
         Task {
             let sent = await ThreadLink.open(item.id, home: reader.home)
             opening = nil
-            let unchanged = navigation == page && reading == detail
+            let unchanged = navigation == page && reading == detail && !dropping
             guard sent else {
                 if unchanged { tell("未能打开会话，请检查官方 Codex 客户端") }
                 return

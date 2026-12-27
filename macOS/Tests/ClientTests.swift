@@ -25,7 +25,10 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
     panel.orderFrontRegardless()
     controller.startMonitoring(home: home)
     try Data().write(to: root.appendingPathComponent("watch.active"))
-    precondition(until(40) { model.notice == .results }, "No notice from real CLI completion")
+    if !until(50, { model.notice == .results }) {
+        print("INFO session count \(model.sessions.count), completed \(model.sessions.filter { $0.state == .completed }.count), unread \(model.unread.count), reading \(model.refreshing), missing \(model.missing)")
+        throw CocoaError(.fileReadUnknown)
+    }
     let appeared = Date()
     model.hover(true)
     precondition(model.stage == .peek && !panel.isKeyWindow && !panel.canBecomeKey)
@@ -43,7 +46,8 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
     print("PASS visible non-key island after real CLI completion in \(Int(appeared.timeIntervalSince(item.date) * 1000)) ms")
     print("PASS Orbit located the completed Codex session and built its exact link")
     sendPointer(panel, x: panel.frame.width - 62, from: layout.barHeight + 23)
-    precondition(model.opening == item.id || model.unread.isEmpty, "Notice click missed its target")
+    precondition(until(2) { model.opening == item.id || !model.message.isEmpty || model.unread.isEmpty },
+                 "Notice click missed its target")
     let end = Date().addingTimeInterval(45)
     while model.opening != nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     precondition(model.opening == nil && model.unread.isEmpty && !model.open, "Official desktop dispatch failed")

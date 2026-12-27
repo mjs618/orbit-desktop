@@ -22,7 +22,6 @@ jobs:
           ORBIT_RUNNER: ${{ runner.environment }}
         run: bash macOS/client-test.sh
       - name: Build, verify and launch the universal app
-        if: success() || failure()
         run: bash macOS/build.sh
       - name: Save the signed bundle and synthetic previews
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -33,3 +32,4 @@ jobs:
             macOS/build/Orbit-Mac.zip
             macOS/build/preview-*.png
             macOS/build/preview-motion.gif
+            macOS/build/preview-notices.gif

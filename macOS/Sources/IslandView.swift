@@ -338,6 +338,7 @@ struct IslandView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(hits) { item in
                             SessionRow(item: item, fresh: model.unread[item.id] == item.date,
+                                       opening: model.opening == item.id,
                                        primary: { model.preview(item) }, open: { model.visit(item) })
                         }
                     }
@@ -417,6 +418,7 @@ struct IslandView: View {
 private struct SessionRow: View {
     let item: OrbitSession
     let fresh: Bool
+    let opening: Bool
     let primary: () -> Void
     let open: () -> Void
     @State private var hovered = false
@@ -445,9 +447,11 @@ private struct SessionRow: View {
                 }.contentShape(Rectangle())
             }.help(item.reply == nil ? "在 Codex 中打开" : "预览回复")
             Button(action: open) {
-                Image(systemName: "arrow.up.right").foregroundStyle(hovered ? sky : dim)
-                    .frame(width: 24, height: 28)
-            }.help("在 Codex 中打开").accessibilityLabel("在 Codex 中打开")
+                Group {
+                    if opening { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.up.right").foregroundStyle(hovered ? sky : dim) }
+                }.frame(width: 24, height: 28)
+            }.disabled(opening).help("在 Codex 中打开").accessibilityLabel(opening ? "正在打开" : "在 Codex 中打开")
         }
         .padding(.horizontal, 10).frame(height: 52)
         .background(hovered ? .white.opacity(0.09) : fresh ? sky.opacity(0.065) : Color.clear,

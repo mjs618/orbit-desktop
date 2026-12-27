@@ -61,7 +61,7 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
         window.sendEvent(key)
     }
     // Replay the same motion at fixed intervals so a busy runner cannot drop GIF frames.
-    let reel = MotionPreview()
+    var reel = MotionPreview()
     func replay(from previous: IslandStage, hold: Double) throws {
         controller.resize(animated: false)
         let move = IslandMotion(from: model.layout.rect(previous), to: model.layout.rect(model.stage))
@@ -209,6 +209,90 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     escape()
     precondition(!model.open)
     print("PASS real NSPanel, synthetic notched and floating layouts, filtering and new-round receipts")
+
+    // Use a second reel, with the same layout and entirely synthetic events.
+    controller.relocate(attached)
+    model.clock = FocusClock()
+    let baseline = Date()
+    func completed(_ title: String, _ key: UUID = UUID()) -> OrbitSession {
+        OrbitSession(id: key, title: title, project: "星空计划", date: Date(), state: .completed,
+                     reply: "周六 18:30 在山顶观景台集合。\n\n请带上星图、三脚架和保暖外套。")
+    }
+    func refresh(_ records: [OrbitSession]?) { model.apply(records, since: baseline) }
+    refresh(items)
+    precondition(model.notice == nil && model.unread.isEmpty)
+    reel = MotionPreview()
+    wait(0.32)
+    try reel.append(view, delay: 0.65)
+    let arrival = completed("观星计划已更新")
+    refresh([arrival])
+    precondition(model.stage == .peek && model.notice == .results && !window.canBecomeKey)
+    try replay(from: .compact, hold: 0.65)
+    try capture("notice")
+    for _ in 0..<8 {
+        wait(0.10)
+        try reel.append(view, delay: 0.10)
+    }
+    model.hover(true)
+    precondition(model.expires == nil && !window.isKeyWindow)
+    sendPointer(window, x: 110, from: attached.barHeight + 23)
+    wait(0.06)
+    precondition(model.open && model.reading == arrival && model.unread.isEmpty)
+    try replay(from: .peek, hold: 1.4)
+    model.close()
+    wait(0.32)
+    try reel.append(view, delay: 0.6)
+    model.clock = FocusClock(minutes: 15, deadline: Date())
+    model.tick(at: Date())
+    precondition(model.notice == .focus && model.clock.finished)
+    try replay(from: .compact, hold: 1.20)
+    try capture("finished")
+    sendPointer(window, x: window.frame.width - 26, from: attached.barHeight + 23)
+    wait(0.06)
+    precondition(model.stage == .compact && model.clock.finished)
+    try replay(from: .peek, hold: 0.60)
+    try reel.save("notices")
+    print("PASS private notice, click to read, focus reminder and dismiss")
+
+    model.clock = FocusClock()
+    let later = completed("第二轮", arrival.id)
+    let other = completed("另一条回复")
+    refresh([later, other])
+    precondition(model.notice == .results && model.unread.count == 2)
+    try capture("batch")
+    model.hover(true)
+    model.hover(false)
+    wait(5.45)
+    precondition(model.stage == .compact && model.notice == nil && model.unread.count == 2)
+    refresh(nil)
+    refresh([later, other])
+    precondition(model.notice == nil && model.unread.count == 2)
+    model.alertsEnabled = false
+    let silent = completed("静音时完成")
+    refresh([silent])
+    model.alertsEnabled = true
+    refresh([silent])
+    precondition(model.notice == nil && model.unread.count == 1)
+    model.hidden = true
+    let hidden = completed("隐藏时完成")
+    model.hidden = false
+    refresh([hidden])
+    precondition(model.notice == nil && model.unread.count == 1)
+    model.targetDrop(true)
+    refresh([completed("拖放时完成")])
+    precondition(model.notice == nil && model.dropping)
+    model.targetDrop(false)
+    model.present(.sample)
+    precondition(model.notice == .sample)
+    model.cancelPeek()
+    print("PASS grouping, automatic expiry, no duplicate after rescan, mute, hidden and drop suppression")
+
+    let invalid = completed("无效目标", UUID(uuidString: "00000000-0000-0000-0000-000000000000")!)
+    refresh([invalid])
+    model.revealNotice(inClient: true)
+    wait(0.55)
+    precondition(model.open && model.opening == nil && !model.message.isEmpty && model.unread.count == 1)
+    print("PASS invalid handoff retains unread and panel")
 }
 
 // App-local events exercise the SwiftUI button and its competing drag gesture.

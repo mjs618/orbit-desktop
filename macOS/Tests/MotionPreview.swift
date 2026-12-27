@@ -31,8 +31,8 @@ final class MotionPreview {
         frames.append((frame, delay))
     }
 
-    func save() throws {
-        let url = URL(fileURLWithPath: "build/preview-motion.gif")
+    func save(_ name: String = "motion") throws {
+        let url = URL(fileURLWithPath: "build/preview-\(name).gif")
         guard frames.count > 1, let gif = CGImageDestinationCreateWithURL(
             url as CFURL, UTType.gif.identifier as CFString, frames.count, nil
         ) else { throw CocoaError(.fileWriteUnknown) }
