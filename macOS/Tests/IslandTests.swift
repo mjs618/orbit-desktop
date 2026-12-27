@@ -52,10 +52,13 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     }
     func capture(_ name: String) throws {
         wait(0.48)
-        let rect = view.bounds
         let target = model.layout.rect(model.stage)
-        precondition(abs(rect.width - target.width) < 2 && abs(rect.height - target.height) < 2)
-        precondition(abs(window.frame.maxY - target.maxY) < 2)
+        // A busy display can return from the run loop before the last resize timer fires.
+        let deadline = Date().addingTimeInterval(3)
+        while (window.frame != target || view.bounds.size != target.size) && Date() < deadline { wait(0.04) }
+        let rect = view.bounds
+        precondition(window.frame == target && rect.size == target.size,
+                     "\(name) did not settle: window \(window.frame.size), view \(rect.size), expected \(target.size)")
         guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { throw CocoaError(.coderInvalidValue) }
         view.cacheDisplay(in: rect, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
