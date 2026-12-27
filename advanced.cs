@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Input;
 
 partial class Probe
@@ -32,6 +34,90 @@ partial class Probe
         w.Show();w.Activate();
         await Wait(()=>Get<TextBlock>("SmallCount").Text.Length>0,"native panel ready");
         await Click("Pin");
+    }
+    static async Task Bundle()
+    {
+        var dir=Environment.GetEnvironmentVariable("CODEX_HOME");
+        var bar=Bar();
+        var fair=Directory.CreateDirectory(Path.Combine(dir,"周末书展")).FullName;
+        var draft=Directory.CreateDirectory(Path.Combine(dir,"往期书展")).FullName;
+        var paths=new[]{"开幕流程.pdf","展位分布图.png","志愿者排班.xlsx","活动介绍.txt","宣传素材.zip"}
+            .Select(name=>Path.Combine(fair,name)).ToArray();
+        var other=Path.Combine(draft,Path.GetFileName(paths[0]));
+        var sizes=new[]{384000,1835008,41984,2662,6422528,64000};
+        int index=0;
+        foreach (var file in paths.Concat(new[]{other}))
+            using (var sample=File.Create(file)) sample.SetLength(sizes[index++]);
+        try {
+            await OpenFixture(dir);
+            await Click("Stash");
+            Snap("bundle-empty");
+            var pane=Get<StackPanel>("FileRows");
+            Func<DockPanel[]> rows=()=>pane.Children.OfType<DockPanel>().ToArray();
+            Func<DockPanel,CheckBox> box=row=>row.Children.OfType<CheckBox>().Single();
+            Func<string[]> chosen=()=>rows().Where(row=>box(row).IsChecked==true).Select(row=>(string)row.Tag).ToArray();
+            Func<string,Task> toggle=async file=>{
+                var control=box(rows().Single(row=>Equals(row.Tag,file)));
+                var peer=new CheckBoxAutomationPeer(control);
+                ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle();
+                await Task.Delay(80);
+            };
+            Call("AddFiles",(object)paths);
+            Check(chosen().SequenceEqual(paths),"new batch starts fully selected in list order");
+            await Click("FileSelectAll");
+            Check(chosen().Length==0,"clear all checks");
+            await Click("FileSelectAll");
+            Check(chosen().SequenceEqual(paths),"select all again");
+            await Click("FileSelectAll");
+            await toggle(paths[2]); await toggle(paths[2]);
+            Check(chosen().Length==0 && new[]{"AllFiles","AllPaths","RemoveAll"}.All(n=>!Get<Button>(n).IsEnabled),
+                "last unchecked file disables both copy actions and removal");
+            await toggle(paths[3]); await toggle(paths[0]); await toggle(paths[1]);
+            var selected=new[]{paths[0],paths[1],paths[3]};
+            Check(chosen().SequenceEqual(selected),"subset uses row order instead of click order");
+            Check(Get<TextBlock>("FileHint").Text.StartsWith("共 2") && Get<TextBlock>("FileHint").Text.EndsWith(" MB"),"selected size excludes unpicked archive");
+            Snap("bundle");
+            Call("AddFiles",(object)new[]{other});
+            Check(rows().Length==6 && chosen().SequenceEqual(selected),"same filename in another folder does not expand selection");
+            Snap("bundle-duplicates");
+            await Click("Home"); await Click("Stash"); await Click("Fold"); await Click("Pill");
+            Check(pane.IsVisible && chosen().SequenceEqual(selected),"selection survives navigation and fold");
+            File.Move(other,other+".moved");
+            await Click("AllFiles");
+            Check(((string[])clipboard.GetData(DataFormats.FileDrop)).SequenceEqual(selected),"copy skips missing unselected namesake");
+            await Click("AllPaths");
+            Check(clipboard.GetText()==String.Join(Environment.NewLine,selected),"copy only selected paths");
+            Call("FileKey",Key.C,ModifierKeys.Control);
+            Check(((string[])clipboard.GetData(DataFormats.FileDrop)).SequenceEqual(selected),"keyboard copy honors selection");
+            Call("FileKey",Key.C,ModifierKeys.Control|ModifierKeys.Shift);
+            Check(clipboard.GetText()==String.Join(Environment.NewLine,selected),"keyboard copy selected paths");
+            var previous=clipboard;
+            File.Move(paths[1],paths[1]+".moved");
+            await Click("AllFiles"); await Click("AllPaths");
+            Check(clipboard==previous,"missing selection cannot partially overwrite clipboard");
+            File.Move(paths[1]+".moved",paths[1]); File.Move(other+".moved",other);
+            var order=rows().Select(row=>(string)row.Tag).ToArray();
+            await Click("RemoveAll");
+            Check(rows().Select(row=>(string)row.Tag).SequenceEqual(order.Except(selected)) && order.All(File.Exists),
+                "remove only the checked entries and keep all originals");
+            Call("FileKey",Key.C,ModifierKeys.Control);
+            Check(chosen().Length==0 && clipboard==previous,"empty selection cannot fall back to remaining files");
+            await Click("Undo");
+            Check(rows().Select(row=>(string)row.Tag).SequenceEqual(order) && chosen().SequenceEqual(selected),
+                "undo restores list order and exact selection");
+            await Click(rows().Single(row=>Equals(row.Tag,paths[0])).Children.OfType<Button>().First());
+            Check(chosen().SequenceEqual(selected.Skip(1)) && rows().Any(row=>Equals(row.Tag,other)),
+                "single removal does not affect namesake");
+            await Click("Undo");
+            Check(chosen().SequenceEqual(selected),"undo single removal restores its check");
+            Call("FileKey",Key.A,ModifierKeys.Control);
+            Check(chosen().SequenceEqual(order),"keyboard select all");
+            await Click("RemoveAll");
+            Check(rows().Length==0 && order.All(File.Exists),"clear all leaves source files untouched");
+            Call("AddFiles",(object)new[]{other});
+            Check(chosen().SequenceEqual(new[]{other}) && !Get<Button>("Undo").IsVisible,"new batch has no stale selection or undo");
+            Check(Bar()==bar,"file selection leaves taskbar unchanged");
+        } finally { if(w!=null) w.Close(); }
     }
     static async Task Lookup()
     {

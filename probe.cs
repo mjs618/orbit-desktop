@@ -117,7 +117,7 @@ partial class Probe
         string source=Path.GetFullPath("Orbit-Drop-"+Guid.NewGuid().ToString("N")+".txt");
         string another=Path.ChangeExtension(source,".md");
         File.WriteAllText(source,"local drag check");
-        var from = new TextBlock { Text="拖动测试源 → 蓝色暂存区", Background=Brushes.DarkSlateBlue,Padding=new Thickness(8),
+        var from = new TextBlock { Text="拖动测试源 → 暂存区", Background=Brushes.DarkSlateBlue,Padding=new Thickness(8),
           VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(25,0,0,100) };
         var to = new TextBlock { Text="拖出测试目标", Background=Brushes.Teal,Padding=new Thickness(8),
           VerticalAlignment=VerticalAlignment.Bottom,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,0,26,100) };
@@ -137,7 +137,7 @@ partial class Probe
         Check(from.Text=="拖入成功" && to.Text=="拖出成功" && File.ReadAllText(source)=="local drag check","OLE drag in and drag out, original unchanged");
         File.WriteAllText(another,"another");
         Call("AddFiles",(object)new[]{another});
-        from.Text="拖动下方「拖出 / 复制全部」";
+        from.Text="拖动下方「拖出 / 复制 2 项」";
         to.Text="整组目标";
         for(int i=0;i<1400 && to.Text!="整组成功";i++) await Task.Delay(100);
         Check(to.Text=="整组成功" && File.ReadAllText(source)=="local drag check" && File.ReadAllText(another)=="another" && unexpectedCopies==0,"OLE group drag, both originals unchanged, no clipboard overwrite");
@@ -146,7 +146,7 @@ partial class Probe
       if (mode!="test") return;
       await Click("QuickFind");
       var query=Get<TextBox>("Query");
-      Check(query.IsVisible && query.IsKeyboardFocused,"quick search focuses input");
+      await Wait(()=>query.IsVisible && query.IsKeyboardFocused,"quick search focuses input");
       var binding=BindingFlags.Instance|BindingFlags.NonPublic;
       var shortcut=w.GetType().GetMethod("SetShortcut",binding);
       Check(!(bool)w.GetType().GetField("shortcut",binding).GetValue(w),"global shortcut initially off");
@@ -320,6 +320,7 @@ partial class Probe
         else if(mode=="reading") await Reading();
         else if(mode=="review") await Review();
         else if(mode=="lookup") await Lookup();
+        else if(mode=="bundle") await Bundle();
         else if(mode=="background") await Background();
         else if(mode=="continuity") await Continuity();
         else if(mode=="daily") await Daily();

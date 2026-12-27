@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.8.3.0")]
+[assembly: AssemblyVersion("0.8.4.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -57,6 +57,8 @@ namespace Orbit
         List<WinItem> windows = new List<WinItem>();
         MeterInfo meter = new MeterInfo();
         string[] previousFiles;
+        // Null follows additions until the first manual selection. An empty set means none.
+        HashSet<string> picked, previousPicked;
         int selected;
         bool compact, pinned, dialog, busy, closing;
         int page;
@@ -139,8 +141,8 @@ namespace Orbit
                 if (!compact && page==4 && editing && e.Key==Key.S && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
                     Commit(false); e.Handled=true;
                 }
-                if (!compact && page==2 && e.Key==Key.V && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
-                    Paste(); e.Handled=true;
+                if (!compact && page==2 && !dialog && !menu.IsOpen && FileKey(e.Key,Keyboard.Modifiers)) {
+                    e.Handled=true; return;
                 }
                 if (e.Key==Key.K && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
                     if (compact) Open();
@@ -162,11 +164,14 @@ namespace Orbit
             };
             Btn("AddFile").Click += delegate { ChooseFiles(); };
             Btn("Paste").Click += delegate { Paste(); };
-            Btn("RemoveAll").Click += delegate { previousFiles=files.ToArray(); files.Clear(); FileRows(); };
+            Btn("FileSelectAll").Click += delegate { SelectFiles(picked!=null && picked.Count!=files.Count); };
+            Btn("RemoveAll").Click += delegate { RemoveStaged(BatchPaths()); };
             Btn("Undo").Click += delegate {
                 if (previousFiles==null) return;
                 files.Clear();
                 files.AddRange(previousFiles);
+                picked=previousPicked;
+                previousPicked=null;
                 previousFiles=null;
                 FileRows();
             };
@@ -779,44 +784,120 @@ namespace Orbit
             {
                 if (String.IsNullOrWhiteSpace(p) || p.Length<3 || !Char.IsLetter(p[0]) || p[1]!=':' || (p[2]!='\\' && p[2]!='/') || !File.Exists(p)) { skipped++; continue; }
                 previousFiles=null;
+                previousPicked=null;
                 files.RemoveAll(f=>String.Equals(f,p,StringComparison.OrdinalIgnoreCase));
                 files.Insert(0,p);
             }
             FileRows();
+            if (paths.Length>skipped) UI<ScrollViewer>("FileScroll").ScrollToTop();
             if (skipped>0) Notify("已跳过文件夹或不可用的文件");
+        }
+        void SelectFiles(bool all)
+        {
+            picked=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (all) picked.UnionWith(files);
+            foreach (DockPanel row in UI<StackPanel>("FileRows").Children)
+                row.Children.OfType<CheckBox>().Single().IsChecked=all;
+            UpdateBatch();
+        }
+        void RemoveStaged(string[] paths)
+        {
+            if (paths.Length==0) return;
+            previousFiles=files.ToArray();
+            previousPicked=picked;
+            var removed=new HashSet<string>(paths,StringComparer.OrdinalIgnoreCase);
+            files.RemoveAll(removed.Contains);
+            if (files.Count==0) picked=null;
+            else if (picked!=null) picked=new HashSet<string>(files.Where(picked.Contains),StringComparer.OrdinalIgnoreCase);
+            FileRows();
+        }
+        static string FileSize(long bytes)
+        {
+            if (bytes<1024) return bytes+" B";
+            if (bytes<1048576) return (bytes/1024d).ToString("0.#")+" KB";
+            if (bytes<1073741824) return (bytes/1048576d).ToString("0.#")+" MB";
+            return (bytes/1073741824d).ToString("0.##")+" GB";
+        }
+        void UpdateBatch()
+        {
+            int count=picked==null ? files.Count : picked.Count;
+            bool all=count==files.Count, any=count>0;
+            Txt("FileCount").Text=files.Count==0 ? "已暂存 0 个文件" : "已选 "+count+" / "+files.Count+" 项";
+            Btn("FileSelectAll").Content=all ? "取消全选" : "全选";
+            Btn("RemoveAll").Content=all ? "清空列表" : "移除所选";
+            Btn("RemoveAll").IsEnabled=Btn("AllFiles").IsEnabled=Btn("AllPaths").IsEnabled=any;
+            Btn("AllFiles").Content=any ? "拖出 / 复制 "+count+" 项" : "复制文件";
+            Btn("AllFiles").Background=Ink(any ? "#91E3FF" : "#32475C");
+            Btn("AllFiles").Foreground=Ink(any ? "#0C233B" : "#E6F3FF");
+            var hint=Txt("FileHint");
+            hint.HorizontalAlignment=files.Count==0 ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            if (files.Count==0) { hint.Text="临时截图会在退出时清除"; return; }
+            if (!any) { hint.Text="请先勾选文件"; return; }
+            long size=0;
+            foreach (DockPanel row in UI<StackPanel>("FileRows").Children) {
+                if (picked!=null && !picked.Contains((string)row.Tag)) continue;
+                if (row.DataContext==null) { hint.Text="部分文件不可用"; return; }
+                size+=(long)row.DataContext;
+            }
+            hint.Text="共 "+FileSize(size);
         }
         void FileRows()
         {
             ClearUnused();
-            Txt("FileCount").Text = "已暂存 "+files.Count+" 个文件";
             Txt("StashTitle").Text = "暂存"+(files.Count==0 ? "" : " "+files.Count);
             UI<StackPanel>("BatchTools").Visibility=ShowIf(files.Count>0);
-            Txt("FileTip").Visibility=ShowIf(files.Count==0);
-            Btn("AllFiles").Content=files.Count>1 ? "拖出 / 复制全部" : "复制文件";
-            Btn("RemoveAll").Visibility = ShowIf(files.Count>0);
+            UI<StackPanel>("FileTip").Visibility=ShowIf(files.Count==0);
+            Btn("FileSelectAll").Visibility=Btn("RemoveAll").Visibility=ShowIf(files.Count>0);
             Btn("Undo").Visibility = ShowIf(previousFiles!=null);
             var rows = UI<StackPanel>("FileRows");
             rows.Children.Clear();
+            var duplicates=new HashSet<string>(files.GroupBy(f=>Path.GetFileName(f),StringComparer.OrdinalIgnoreCase)
+                .Where(g=>g.Count()>1).Select(g=>g.Key),StringComparer.OrdinalIgnoreCase);
             foreach (string file in files)
             {
-                var row = new DockPanel { Tag=file,Height=48, Margin=new Thickness(6,0,0,0) };
+                string name=Path.GetFileName(file);
+                var row=new DockPanel { Tag=file,Height=55,Margin=new Thickness(0,0,2,0) };
+                string folder=duplicates.Contains(name) ? Path.GetFileName(Path.GetDirectoryName(file)) : "";
+                string label=folder.Length==0 ? name : name+"，"+folder;
+                var check=new CheckBox { Style=(Style)root.FindResource("FileCheck"),IsChecked=picked==null || picked.Contains(file) };
+                AutomationProperties.SetName(check,"选择 "+label);
+                RoutedEventHandler toggle=delegate {
+                    if (picked==null) picked=new HashSet<string>(files,StringComparer.OrdinalIgnoreCase);
+                    if (check.IsChecked==true ? picked.Add(file) : picked.Remove(file)) UpdateBatch();
+                };
+                check.Checked+=toggle; check.Unchecked+=toggle;
+                row.Children.Add(check);
                 var remove = new Button { Content="\uE711", Style=(Style)root.FindResource("Symbol"), ToolTip="从列表移除" };
-                AutomationProperties.SetName(remove,"移除 "+Path.GetFileName(file));
-                remove.Click += delegate { previousFiles=files.ToArray(); files.Remove(file); FileRows(); };
+                AutomationProperties.SetName(remove,"移除 "+label);
+                remove.Click += delegate { RemoveStaged(new[]{file}); };
                 DockPanel.SetDock(remove,Dock.Right);
                 row.Children.Add(remove);
                 BitmapSource preview;
                 bool screenshot=previews.TryGetValue(file,out preview);
-                FrameworkElement glyph=screenshot ? (FrameworkElement)new Image { Width=46,Height=34,Source=preview,Stretch=Stretch.Uniform } : Symbol("\uE8A5");
-                glyph.Margin = new Thickness(0,0,12,0);
-                row.Children.Add(glyph);
-                var drag = new StackPanel { Background=Brushes.Transparent,VerticalAlignment=VerticalAlignment.Center,Cursor=Cursors.Hand,ToolTip=file };
-                drag.Children.Add(TextLabel(Path.GetFileName(file),13,"#F2F7FF"));
-                drag.Children.Add(TextLabel(screenshot ? "临时截图   ·   PNG" : Path.GetDirectoryName(file),11.5,"#A8B6C8"));
+                var badge=new Border { Width=44,Height=34,CornerRadius=new CornerRadius(8),Background=Ink("#203951"),Margin=new Thickness(4,0,12,0) };
+                string ext=Path.GetExtension(file).TrimStart('.').ToUpperInvariant();
+                if (screenshot) badge.Child=new Image { Source=preview,Stretch=Stretch.Uniform };
+                else if (ext.Length>0 && ext.Length<=5) badge.Child=new TextBlock { Text=ext,FontSize=10.5,FontWeight=FontWeights.SemiBold,
+                    Foreground=Ink("#A4DEFF"),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center };
+                else { var symbol=Symbol("\uE8A5"); symbol.HorizontalAlignment=HorizontalAlignment.Center; badge.Child=symbol; }
+                row.Children.Add(badge);
+                var drag = new StackPanel { Background=Brushes.Transparent,VerticalAlignment=VerticalAlignment.Center,Cursor=Cursors.Hand,ToolTip="单独拖出这个文件\n"+file };
+                long? bytes=null;
+                try { bytes=new FileInfo(file).Length; }
+                catch (IOException) {} catch (UnauthorizedAccessException) {}
+                row.DataContext=bytes;
+                var note=bytes.HasValue ? FileSize(bytes.Value) : "文件不可用";
+                if (screenshot) note+="   ·   临时截图";
+                else if (folder.Length>0) note+="   ·   "+folder;
+                drag.Children.Add(TextLabel(name,14,"#F2F7FF"));
+                var detail=TextLabel(note,12,bytes.HasValue ? "#ACBFD6" : "#FFCF93");
+                detail.Margin=new Thickness(0,3,0,0);
+                drag.Children.Add(detail);
                 AttachTransfer(drag,file);
                 row.Children.Add(drag);
                 rows.Children.Add(row);
             }
+            UpdateBatch();
         }
     }
 }

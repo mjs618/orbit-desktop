@@ -75,9 +75,25 @@ namespace Orbit
             Notify(paths.Length==1 ? "原文件已移走或当前不可用" : "有文件已移走，请先移除失效项");
             return false;
         }
+        bool FileKey(Key key,ModifierKeys modifiers)
+        {
+            if (modifiers==ModifierKeys.Control) {
+                if (key==Key.V) Paste();
+                else if (key==Key.A && files.Count>0) SelectFiles(true);
+                else if (key==Key.C) CopyBatch(false);
+                else return false;
+            } else if (key==Key.C && modifiers==(ModifierKeys.Control|ModifierKeys.Shift)) CopyBatch(true);
+            else return false;
+            return true;
+        }
+        string[] BatchPaths()
+        {
+            return picked==null ? files.ToArray() : files.Where(picked.Contains).ToArray();
+        }
         void CopyBatch(bool pathsOnly,string file=null)
         {
-            var paths=file==null ? files.ToArray() : new[]{file};
+            var paths=file==null ? BatchPaths() : new[]{file};
+            if (paths.Length==0) { Notify("请先勾选文件"); return; }
             if (!Available(paths)) return;
             if (pathsOnly) CopyText(String.Join(Environment.NewLine,paths));
             else Copy(new DataObject(DataFormats.FileDrop,paths),"已复制 "+paths.Length+" 个文件");
@@ -96,7 +112,7 @@ namespace Orbit
                 if (!down.HasValue || e.LeftButton!=MouseButtonState.Pressed || (e.GetPosition(this)-down.Value).Length<5) return;
                 down=null;
                 drag.ReleaseMouseCapture();
-                var paths=file==null ? files.ToArray() : new[]{file};
+                var paths=file==null ? BatchPaths() : new[]{file};
                 if (!Available(paths)) return;
                 dialog=true;
                 try { DragDrop.DoDragDrop(drag,new DataObject(DataFormats.FileDrop,paths),DragDropEffects.Copy); }

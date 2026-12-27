@@ -30,6 +30,8 @@ if ($LASTEXITCODE) {throw 'reply reading failed'}
 if ($LASTEXITCODE) {throw 'in-reader reminders failed'}
 .\Probe.exe lookup
 if ($LASTEXITCODE) {throw 'search preview failed'}
+.\Probe.exe bundle
+if ($LASTEXITCODE) {throw 'file selection failed'}
 .\Probe.exe continuity
 if ($LASTEXITCODE) {throw 'continuity failed'}
 .\Probe.exe background

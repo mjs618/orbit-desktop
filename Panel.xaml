@@ -88,6 +88,28 @@
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Action}">
       <Setter Property="Background" Value="#91E3FF"/><Setter Property="Foreground" Value="#0C233B"/><Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
+    <Style x:Key="FileCheck" TargetType="CheckBox">
+      <Setter Property="Width" Value="34"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value><ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Border x:Name="Box" Height="17" Width="17" CornerRadius="5" BorderThickness="1" BorderBrush="#809CB9" Background="#1A2B40">
+              <Path x:Name="Tick" Visibility="Collapsed" Data="M 3,7.5 L 6,10.5 L 12,4.5" Stroke="#0B2A43" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+            </Border>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Box" Property="Background" Value="#8BDFFF"/>
+              <Setter TargetName="Box" Property="BorderBrush" Value="#8BDFFF"/>
+              <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="White"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="White"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Field" TargetType="TextBox">
       <Setter Property="SelectionBrush" Value="#4889B5"/><Setter Property="Foreground" Value="#EFF6FF"/><Setter Property="CaretBrush" Value="#92DAFF"/>
       <Setter Property="FontSize" Value="14"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/>
@@ -515,30 +537,44 @@
       </DockPanel>
     </Grid>
     <Grid Name="Files" Grid.Row="2" Visibility="Collapsed">
-      <Grid.RowDefinitions><RowDefinition Height="124"/><RowDefinition Height="44"/><RowDefinition Height="*"/><RowDefinition Height="36"/></Grid.RowDefinitions>
-      <Button Name="AddFile" Background="#113FA9F9" Margin="0,10,0,4" AutomationProperties.Name="选择文件">
-        <StackPanel>
-          <TextBlock Text="&#xE898;" FontFamily="Segoe Fluent Icons" FontSize="24" HorizontalAlignment="Center" Foreground="#81D6FF"/>
-          <TextBlock Text="拖入文件，或点击选择" Margin="0,8,0,3" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-          <TextBlock Text="Ctrl + V 粘贴截图或文件，临时截图退出时清除" Foreground="{StaticResource Muted}" FontSize="12" HorizontalAlignment="Center"/>
-        </StackPanel>
-      </Button>
-      <Grid Grid.Row="1" Margin="5,0,0,0">
-        <TextBlock Name="FileCount" FontWeight="SemiBold"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-          <Button Name="Undo" Padding="10,4" FontSize="12" Foreground="#8EDBFF" Content="撤销移除" Visibility="Collapsed" ToolTip="恢复上一次移除的暂存项"/>
-          <Button Name="RemoveAll" Padding="10,4" FontSize="12" Foreground="#AACADC" Content="清空列表" ToolTip="不会删除原文件"/>
-        </StackPanel>
+      <Grid.RowDefinitions><RowDefinition Height="61"/><RowDefinition Height="38"/><RowDefinition/><RowDefinition Height="51"/></Grid.RowDefinitions>
+      <Grid Margin="3,10,3,7">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Button Name="AddFile" Background="#203B55" AutomationProperties.Name="添加文件" ToolTip="选择一个或多个文件">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Style="{StaticResource Glyph}" Text="&#xE710;" Foreground="#99E4FF"/>
+            <TextBlock Text="添加文件" FontWeight="SemiBold"/>
+          </StackPanel>
+        </Button>
+        <Button Name="Paste" Grid.Column="2" Background="#192D43" AutomationProperties.Name="粘贴文件或截图" ToolTip="读取剪贴板中的文件或图片">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Style="{StaticResource Glyph}" Text="&#xE77F;" Foreground="#99E4FF"/>
+            <TextBlock Text="粘贴"/>
+            <TextBlock Text="Ctrl + V" FontSize="12" Foreground="#A9C5DF" Margin="9,0,0,0"/>
+          </StackPanel>
+        </Button>
       </Grid>
-      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"><StackPanel Name="FileRows"/></ScrollViewer>
-      <DockPanel Grid.Row="3" Margin="6,0,3,0" LastChildFill="False">
-        <Button Name="Paste" DockPanel.Dock="Right" Foreground="#9AD9FF" Padding="10,0" Background="#112DA5FF" Content="粘贴  Ctrl + V" ToolTip="读取剪贴板中的文件或图片"/>
-        <StackPanel Name="BatchTools" Orientation="Horizontal" Visibility="Collapsed">
-          <Button Name="AllFiles" Content="复制文件" Style="{StaticResource Action}" ToolTip="点按复制全部文件，也可以按住拖出整组"/>
-          <Button Name="AllPaths" Content="复制路径" Foreground="#ADD7F0" Margin="4,0,0,0" Padding="9,0" ToolTip="复制全部文件的完整路径，每行一个"/>
-        </StackPanel>
-        <TextBlock Name="FileTip" FontSize="12" Foreground="{StaticResource Muted}" Text="支持多选，拖出文件名即可使用"/>
+      <DockPanel Grid.Row="1" Margin="7,0,0,0">
+        <Button Name="RemoveAll" DockPanel.Dock="Right" Padding="8,4" FontSize="12" Foreground="#C2D4E8" ToolTip="仅移除暂存项，保留原文件"/>
+        <Button Name="Undo" DockPanel.Dock="Right" Padding="8,4" FontSize="12" Foreground="#8EDBFF" Content="撤销移除" Visibility="Collapsed" ToolTip="恢复上一次移除的文件与勾选状态"/>
+        <Button Name="FileSelectAll" DockPanel.Dock="Right" Padding="8,4" FontSize="12" Foreground="#9BDFFF" Content="全选" ToolTip="切换勾选，Ctrl + A 全选"/>
+        <TextBlock Name="FileCount" FontWeight="SemiBold"/>
       </DockPanel>
+      <ScrollViewer Name="FileScroll" Grid.Row="2" Margin="0,4,0,7" VerticalScrollBarVisibility="Auto"><StackPanel Name="FileRows"/></ScrollViewer>
+      <StackPanel Name="FileTip" Grid.Row="2" VerticalAlignment="Center" Margin="0,0,0,36" IsHitTestVisible="False">
+        <Control Template="{StaticResource Planet}" Width="100" Height="74" Focusable="False"/>
+        <TextBlock Text="把文件拖到这里" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,13,0,7"/>
+        <TextBlock Text="勾选需要的文件，一起复制或拖出" HorizontalAlignment="Center" Foreground="{StaticResource Muted}"/>
+      </StackPanel>
+      <Border Grid.Row="3" BorderBrush="#20B8CDE4" BorderThickness="0,1,0,0" Margin="5,0,4,0" Padding="0,7,0,1">
+        <Grid>
+        <TextBlock Name="FileHint" Text="临时截图会在退出时清除" Foreground="{StaticResource Muted}" FontSize="12" HorizontalAlignment="Center"/>
+        <StackPanel Name="BatchTools" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+          <Button Name="AllPaths" Content="复制路径" Foreground="#B7D4ED" Margin="0,0,6,0" Padding="9,0" ToolTip="复制勾选文件的完整路径，每行一个  Ctrl + Shift + C"/>
+          <Button Name="AllFiles" Style="{StaticResource Primary}" ToolTip="按住拖出勾选的文件，点按复制  Ctrl + C"/>
+        </StackPanel>
+        </Grid>
+      </Border>
     </Grid>
   </Grid>
   <Grid Name="Compact" Visibility="Collapsed" Margin="3,2" Background="Transparent">
