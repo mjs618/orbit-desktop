@@ -1,0 +1,206 @@
+import AppKit
+import SwiftUI
+import QuartzCore
+
+final class IslandPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    var escape: () -> Void = {}
+    override func cancelOperation(_ sender: Any?) { escape() }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           let key = event.charactersIgnoringModifiers?.lowercased(),
+           let command = ["c": "copy:", "v": "paste:", "a": "selectAll:", "x": "cut:", "z": "undo:"][key],
+           NSApp.sendAction(NSSelectorFromString(command), to: nil, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+@MainActor
+final class IslandController: NSObject, NSApplicationDelegate {
+    private(set) var panel: IslandPanel!
+    private(set) var model: OrbitModel!
+    private var status: NSStatusItem!
+    private var monitor: Any?
+    private var localMonitor: Any?
+    private var timer: Timer?
+    private var nextRead = Date.distantPast
+    private var floating = false
+    private var hidden = false
+
+    static func layout(floating: Bool) -> IslandLayout? {
+        let screens = NSScreen.screens
+        let camera = screens.first { $0.safeAreaInsets.top > 0 }
+        guard let display = camera ?? screens.first else { return nil }
+        return IslandLayout(display, floating: floating)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let layout = Self.layout(floating: false) else {
+            fputs("Orbit requires a graphical macOS session.\n", stderr)
+            exit(1)
+        }
+        let configured = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? ""
+        let home = configured.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+            : URL(fileURLWithPath: (configured as NSString).expandingTildeInPath, isDirectory: true)
+        install(layout: layout, home: home)
+        installMenu()
+        panel.orderFrontRegardless()
+        if CommandLine.arguments.contains("--smoke-test") {
+            model.show(.focus)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+                precondition(panel.isVisible && panel.frame.width > 300 && panel.contentView != nil)
+                model.close()
+                print("PASS signed app launch, menu and native panel")
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.outsideClick()
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, event.window != self.panel { self.outsideClick() }
+            return event
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(reposition),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake),
+            name: NSWorkspace.didWakeNotification, object: nil)
+        pulse()
+        let beat = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pulse() }
+        }
+        beat.tolerance = 0.15
+        RunLoop.main.add(beat, forMode: .common)
+        timer = beat
+    }
+
+    func install(layout: IslandLayout, home: URL) {
+        model = OrbitModel(layout: layout, home: home)
+        panel = IslandPanel(contentRect: layout.rect(open: false), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let host = NSHostingView(rootView: IslandView(model: model, shelf: model.shelf))
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.escape = { [weak self] in self?.model.escape() }
+        model.resize = { [weak self] in self?.resize(animated: true) }
+        resize(animated: false)
+    }
+
+    private func outsideClick() {
+        if model.open && !model.pinned && !model.shelf.isChoosing { model.close() }
+    }
+
+    private func pulse() {
+        let now = Date()
+        model.tick(at: now)
+        if !hidden && now >= nextRead {
+            model.refresh()
+            nextRead = now.addingTimeInterval(model.open && model.tab == .sessions ? 12 : 30)
+        }
+    }
+
+    private func resize(animated: Bool) {
+        let frame = model.layout.rect(open: model.open)
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.19
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true)
+        }
+        if model.open {
+            panel.makeKeyAndOrderFront(nil)
+            if model.tab == .sessions { nextRead = .distantPast }
+        } else if panel.isKeyWindow { panel.resignKey() }
+    }
+
+    @objc private func reposition() {
+        guard let layout = Self.layout(floating: floating) else { return }
+        model.layout = layout
+        resize(animated: false)
+    }
+
+    @objc private func wake() {
+        reposition()
+        nextRead = .distantPast
+        pulse()
+    }
+
+    private func installMenu() {
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status.button?.image = NSImage(systemSymbolName: "circle.hexagongrid.circle", accessibilityDescription: "Orbit")
+            ?? NSImage(systemSymbolName: "sparkles", accessibilityDescription: "Orbit")
+        status.button?.toolTip = "Orbit"
+        let menu = NSMenu()
+        func add(_ label: String, _ selector: Selector) {
+            let item = NSMenuItem(title: label, action: selector, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        add("打开 Orbit", #selector(reveal))
+        add("隐藏灵动岛", #selector(toggleHidden(_:)))
+        add("使用浮动胶囊", #selector(toggleFloating(_:)))
+        menu.addItem(.separator())
+        add("退出 Orbit", #selector(quit))
+        status.menu = menu
+    }
+
+    @objc private func reveal() {
+        hidden = false
+        status.menu?.item(at: 1)?.title = "隐藏灵动岛"
+        panel.orderFrontRegardless()
+        model.show()
+        panel.makeKeyAndOrderFront(nil)
+        nextRead = .distantPast
+    }
+
+    @objc private func toggleHidden(_ item: NSMenuItem) {
+        hidden.toggle()
+        item.title = hidden ? "显示灵动岛" : "隐藏灵动岛"
+        if hidden { model.close(); panel.orderOut(nil) }
+        else { panel.orderFrontRegardless(); nextRead = .distantPast }
+    }
+
+    @objc private func toggleFloating(_ item: NSMenuItem) {
+        floating.toggle()
+        item.state = floating ? .on : .off
+        reposition()
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+}
+
+#if !ORBIT_TESTS
+@main
+enum OrbitApplication {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = IslandController()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+#endif

@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -17,3 +17,13 @@ jobs:
           persist-credentials: false
       - name: Native checks with synthetic data
         run: bash macOS/test.sh
+      - name: Build, verify and launch the universal app
+        run: bash macOS/build.sh
+      - name: Save the signed bundle and synthetic previews
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Orbit-Mac
+          if-no-files-found: error
+          path: |
+            macOS/build/Orbit-Mac.zip
+            macOS/build/preview-*.png

@@ -22,5 +22,6 @@ struct Checks {
         print("PASS isolated session files")
         try runShelfTests()
         print("PASS file staging and isolated pasteboard")
+        try runIslandTests(layout, island)
     }
 }
