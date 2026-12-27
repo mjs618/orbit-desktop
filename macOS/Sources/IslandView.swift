@@ -78,7 +78,8 @@ private struct SignalRing: View {
 struct IslandView: View {
     @ObservedObject var model: OrbitModel
     @ObservedObject var shelf: FileShelf
-    private var reduceMotion: Bool { model.reduceMotion }
+    // Keep implicit SwiftUI transitions subject to the host's own accessibility settings.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabs
 
     var body: some View {
@@ -243,7 +244,7 @@ struct IslandView: View {
                 case .failed:
                     Image(systemName: "exclamationmark.circle").font(.system(size: 22)).foregroundStyle(.orange)
                 default:
-                    SignalRing(color: sky, spinning: true, reduceMotion: reduceMotion)
+                    SignalRing(color: sky, spinning: true, reduceMotion: model.reduceMotion)
                     Image(systemName: step == .checking ? "shield" : "arrow.up.right")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(sky)
                 }
@@ -280,7 +281,7 @@ struct IslandView: View {
             Button { model.revealNotice() } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        SignalRing(color: accent, expires: model.expires, reduceMotion: reduceMotion)
+                        SignalRing(color: accent, expires: model.expires, reduceMotion: model.reduceMotion)
                         Image(systemName: focus ? "checkmark" : "bubble.left.fill")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
                     }.frame(width: 27, height: 27).accessibilityHidden(true)
