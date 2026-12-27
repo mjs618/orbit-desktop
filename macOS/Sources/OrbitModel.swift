@@ -67,6 +67,7 @@ final class OrbitModel: ObservableObject {
     var hoverEnabled = true
     private var hoverDelay: Task<Void, Never>?
     @Published var pinned = false
+    @Published var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     @Published var layout: IslandLayout
     @Published private(set) var tab = SectionTab.sessions
     @Published var query = ""

@@ -41,7 +41,7 @@ private struct SignalRing: View {
     let color: Color
     var spinning = false
     var expires: Date?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let reduceMotion: Bool
     @State private var now = Date()
 
     var body: some View {
@@ -56,6 +56,11 @@ private struct SignalRing: View {
                                startAngle: .degrees(360 * turn - 90),
                                endAngle: .degrees(360 * (turn + length) - 90), clockwise: false)
                 }.stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 26, height: 26)
+                if spinning {
+                    Circle().fill(.white).frame(width: 3, height: 3)
+                        .offset(x: 13 * sin(turn * 2 * .pi), y: -13 * cos(turn * 2 * .pi))
+                }
             }
         }
         .frame(width: 26, height: 26)
@@ -73,7 +78,7 @@ private struct SignalRing: View {
 struct IslandView: View {
     @ObservedObject var model: OrbitModel
     @ObservedObject var shelf: FileShelf
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var reduceMotion: Bool { model.reduceMotion }
     @Namespace private var tabs
 
     var body: some View {
@@ -238,7 +243,7 @@ struct IslandView: View {
                 case .failed:
                     Image(systemName: "exclamationmark.circle").font(.system(size: 22)).foregroundStyle(.orange)
                 default:
-                    SignalRing(color: sky, spinning: true)
+                    SignalRing(color: sky, spinning: true, reduceMotion: reduceMotion)
                     Image(systemName: step == .checking ? "shield" : "arrow.up.right")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(sky)
                 }
@@ -275,7 +280,7 @@ struct IslandView: View {
             Button { model.revealNotice() } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        SignalRing(color: accent, expires: model.expires)
+                        SignalRing(color: accent, expires: model.expires, reduceMotion: reduceMotion)
                         Image(systemName: focus ? "checkmark" : "bubble.left.fill")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
                     }.frame(width: 27, height: 27).accessibilityHidden(true)

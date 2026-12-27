@@ -148,7 +148,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
     }
 
     private func changeStage() {
-        resize(animated: !model.hidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        resize(animated: !model.hidden && !model.reduceMotion)
         if model.open {
             panel.makeKeyAndOrderFront(nil)
             if model.tab == .sessions { nextRead = .distantPast }
@@ -194,6 +194,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reposition() {
+        model.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard let layout = Self.layout(floating: floating) else { return }
         relocate(layout)
     }

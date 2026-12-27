@@ -20,6 +20,14 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     controller.install(layout: attached, home: home)
     let window = controller.panel!
     let model = controller.model!
+    print("INFO runner reduced motion \(model.reduceMotion)")
+    // Exercise both display modes without changing the runner's preferences.
+    model.reduceMotion = true
+    model.show(.sessions)
+    precondition(window.frame == attached.rect(.expanded))
+    model.close()
+    precondition(window.frame == attached.rect(.compact))
+    model.reduceMotion = false
     defer { window.orderOut(nil) }
     // The test window only contains a generated fixture. Never capture a desktop.
     let now = Date()
@@ -327,7 +335,11 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     }
     sendPointer(window, x: window.frame.width - 62, from: attached.barHeight + 23)
     waitForLaunch()
+    model.reduceMotion = true
+    try capture("reduced")
+    model.reduceMotion = false
     try capture("launch")
+    print("PASS instant reduced-motion resizing and both launch indicator modes")
     model.visit(request)
     precondition(attempts == 1)
     for _ in 0..<18 {
