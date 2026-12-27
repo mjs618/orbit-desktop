@@ -32,7 +32,10 @@ namespace Orbit
 
         [DllImport("user32",SetLastError=true)] static extern IntPtr SendMessageTimeoutW(IntPtr h,int msg,IntPtr wp,IntPtr lp,int flags,int timeout,out IntPtr result);
 
+        internal enum Layout { Equal, WideLeft, WideRight, Stacked }
+        enum Action { Place, Adjust, Swap, Undo }
         sealed class Change {
+            public Layout Layout;
             public WinItem Item;
             public IntPtr Monitor;
             public Rectangle Original, Applied, Work;
@@ -40,25 +43,44 @@ namespace Orbit
         }
         static volatile Change[] last;
         static int busy;
-        public static bool CanUndo { get { return last!=null && System.Threading.Volatile.Read(ref busy)==0; } }
-        public static Task<string> Snap(WinItem item,bool right) { return Move(new[]{item},right); }
-        public static Task<string> Pair(WinItem left,WinItem right) { return Move(new[]{left,right},false); }
-        public static Task<string> Undo() { return Move(null,false); }
+        public static bool Busy { get { return System.Threading.Volatile.Read(ref busy)!=0; } }
+        public static bool CanUndo { get { return last!=null && !Busy; } }
+        public static bool CanAdjust { get { var s=last; return s!=null && s.Length==2 && CanUndo; } }
+        public static Layout CurrentLayout { get { var s=last; return s==null ? Layout.Equal : s[0].Layout; } }
+        public static int Slot(WinItem item)
+        {
+            var s=last;
+            return s==null || s.Length!=2 ? -1 : Array.FindIndex(s,c=>c.Item.Handle==item.Handle && c.Item.Pid==item.Pid);
+        }
+        public static Task<string> Snap(WinItem item,bool right) { return Move(Action.Place,new[]{item},Layout.Equal,right); }
+        public static Task<string> Pair(WinItem left,WinItem right,Layout layout=Layout.Equal) { return Move(Action.Place,new[]{left,right},layout); }
+        public static Task<string> Adjust(Layout layout) { return Move(Action.Adjust,null,layout); }
+        public static Task<string> Swap() { return Move(Action.Swap); }
+        public static Task<string> Undo() { return Move(Action.Undo); }
 
         internal static Rectangle Half(Rectangle work,bool right)
         {
-            int mid=work.Left+work.Width/2;
-            return Rectangle.FromLTRB(right?mid:work.Left,work.Top,right?work.Right:mid,work.Bottom);
+            return Region(work,Layout.Equal,right);
         }
 
-        static bool Same(WinItem item)
+        internal static Rectangle Region(Rectangle work,Layout layout,bool second)
+        {
+            if (layout==Layout.Stacked) {
+                int row=work.Top+work.Height/2;
+                return Rectangle.FromLTRB(work.Left,second?row:work.Top,work.Right,second?work.Bottom:row);
+            }
+            int col=work.Left+(layout==Layout.WideLeft ? work.Width*2/3 : layout==Layout.WideRight ? work.Width/3 : work.Width/2);
+            return Rectangle.FromLTRB(second?col:work.Left,work.Top,second?work.Right:col,work.Bottom);
+        }
+
+        internal static bool Same(WinItem item)
         {
             uint pid;
             return item!=null && item.Handle!=IntPtr.Zero && GetWindowThreadProcessId(item.Handle,out pid)!=0 && pid==item.Pid;
         }
 
         // Keep one physical-pixel context on a worker for the entire operation.
-        static async Task<string> Move(WinItem[] items,bool right)
+        static async Task<string> Move(Action action,WinItem[] items=null,Layout layout=Layout.Equal,bool right=false)
         {
             if (System.Threading.Interlocked.Exchange(ref busy,1)!=0) return "正在调整窗口，请稍后";
             try {
@@ -71,7 +93,7 @@ namespace Orbit
                 return await Task.Run(delegate {
                     var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
                     if (previous==IntPtr.Zero) return "无法确定屏幕缩放比例";
-                    try { return Arrange(items,right); }
+                    try { return Arrange(action,items,layout,right); }
                     finally { SetThreadDpiAwarenessContext(previous); }
                 });
             } finally { System.Threading.Interlocked.Exchange(ref busy,0); }
@@ -125,42 +147,63 @@ namespace Orbit
             return actual.Bounds==target ? null : "窗口限制了可用大小";
         }
 
-        static string Arrange(WinItem[] items,bool right)
+        static string Arrange(Action action,WinItem[] items,Layout layout,bool right)
         {
-            bool undo=items==null;
+            bool undo=action==Action.Undo, reuse=action!=Action.Place;
             var saved=last;
-            if (undo && saved==null) return "没有可撤销的布局";
-            var changes=new Change[undo?saved.Length:items.Length];
+            if (reuse && saved==null) return "没有可还原的布局";
+            if (reuse && !undo && saved.Length!=2) return "请先选择两个窗口";
+            if (action==Action.Swap) {
+                layout=saved[0].Layout;
+                saved=new[]{saved[1],saved[0]};
+            }
+            var changes=new Change[reuse?saved.Length:items.Length];
             bool changed=false;
             for (int i=0;i<changes.Length;i++) {
-                var item=undo?saved[i].Item:items[i];
+                var item=reuse?saved[i].Item:items[i];
                 Change c;
                 string error=Inspect(item,out c);
                 if (error!=null) {
-                    if (undo && !Same(item)) last=null;
+                    if (reuse && !Same(item)) last=null;
                     return error;
                 }
-                if (undo) {
+                if (reuse) {
                     var old=saved[i];
                     if (c.Monitor!=old.Monitor || c.Work!=old.Work || c.Original!=old.Applied) {
                         last=null;
-                        return "布局已改变，已取消撤销";
+                        return "窗口位置已改变，已保留当前布局";
                     }
-                    c.Applied=old.Original;
+                }
+                c.Layout=layout;
+                if (undo) {
+                    c.Applied=saved[i].Original;
                 } else {
                     if (i>0 && changes[0].Item.Handle==item.Handle) return "请选择两个不同的窗口";
                     if (i>0 && (changes[0].Monitor!=c.Monitor || changes[0].Work!=c.Work)) return "请选择同一屏幕上的两个窗口";
                     Rect frame;
                     if (DwmGetWindowAttribute(item.Handle,9,out frame,16)!=0) return "无法确定窗口边界";
-                    var half=Half(c.Work,right || i>0);
+                    var region=Region(c.Work,layout,right || i>0);
                     var b=c.Original;
-                    c.Applied=Rectangle.FromLTRB(half.Left+b.Left-frame.L,half.Top+b.Top-frame.T,
-                        half.Right+b.Right-frame.R,half.Bottom+b.Bottom-frame.B);
+                    c.Applied=Rectangle.FromLTRB(region.Left+b.Left-frame.L,region.Top+b.Top-frame.T,
+                        region.Right+b.Right-frame.R,region.Bottom+b.Bottom-frame.B);
                 }
                 changes[i]=c;
                 changed |= c.Applied!=c.Original;
             }
-            if (!changed) return null;
+            if (!changed) {
+                if (undo) last=null;
+                else if (!reuse && changes.Length==2) {
+                    // Only a repeat on the very same pair may keep an older undo record.
+                    for (int i=0;i<2;i++) {
+                        var c=changes[i];
+                        if (Slot(c.Item)!=i || saved[i].Applied!=c.Original || saved[i].Monitor!=c.Monitor || saved[i].Work!=c.Work) {
+                            last=changes;
+                            break;
+                        }
+                    }
+                }
+                return null;
+            }
 
             string failure=null;
             foreach (var c in changes) {
@@ -175,6 +218,9 @@ namespace Orbit
                 }
             }
             if (failure==null) {
+                // Rollback uses the previous step. Undo always uses the pre-pair bounds of each window.
+                if (reuse && !undo)
+                    for (int i=0;i<changes.Length;i++) changes[i].Original=saved[i].Original;
                 last=undo?null:changes;
                 return null;
             }
@@ -188,7 +234,7 @@ namespace Orbit
                 if (Write(c,c.Written.Value,c.Original,out ignored)!=null) restored=false;
             }
             if (!restored) {
-                if (undo) last=null;
+                if (reuse) last=null;
                 return "窗口状态已改变，未能全部还原";
             }
             return failure;

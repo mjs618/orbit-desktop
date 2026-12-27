@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Orbit;
+using Layout=Orbit.Placement.Layout;
 
 class Check {
     [StructLayout(LayoutKind.Sequential)] struct Rect {
@@ -21,6 +22,19 @@ class Check {
     static void Assert(bool status,string label) {
         if (!status) throw new Exception("Failed "+label);
         Console.WriteLine("ok "+label);
+    }
+    static void CheckRegions(Layout layout,int split) {
+        var work=new Rectangle(-1921,-380,1001,733);
+        var first=Placement.Region(work,layout,false);
+        var second=Placement.Region(work,layout,true);
+        bool stacked=layout==Layout.Stacked;
+        var expectedFirst=Rectangle.FromLTRB(work.Left,work.Top,stacked?work.Right:work.Left+split,stacked?work.Top+split:work.Bottom);
+        var expectedSecond=Rectangle.FromLTRB(stacked?work.Left:work.Left+split,stacked?work.Top+split:work.Top,work.Right,work.Bottom);
+        Assert(first==expectedFirst && second==expectedSecond,"odd work area, exact coverage "+layout);
+    }
+    static bool Matches(IntPtr first,IntPtr second,Rectangle screen,Layout layout) {
+        return Placement.CanAdjust && Placement.CanUndo && Placement.CurrentLayout==layout
+            && Read(first)==Placement.Region(screen,layout,false) && Read(second)==Placement.Region(screen,layout,true);
     }
     class Target : Form {
         protected override bool ShowWithoutActivation { get {return true;} }
@@ -57,6 +71,18 @@ class Check {
                 b.Handle=IntPtr.Zero;
                 Assert(Placement.Undo().Result==null && Read(h,true)==x && Read(k,true)==y && !Placement.CanUndo,"pair exact undo");
                 b.Handle=k;
+                Assert(Placement.Pair(a,b,Layout.WideLeft).Result==null && Matches(h,k,screen,Layout.WideLeft),"start with wide left");
+                set("limit");
+                Assert(Placement.Adjust(Layout.WideRight).Result!=null && Matches(h,k,screen,Layout.WideLeft),"refused resize rolls back and keeps undo");
+                set("limit");
+                Assert(Placement.Swap().Result!=null && Matches(h,k,screen,Layout.WideLeft),"refused swap preserves positions and order");
+                Assert(Placement.Swap().Result==null && Matches(k,h,screen,Layout.WideLeft),"swap keeps wide side");
+                Assert(Placement.Adjust(Layout.WideRight).Result==null && Matches(k,h,screen,Layout.WideRight),"ratio change keeps swapped order");
+                Assert(Placement.Adjust(Layout.Stacked).Result==null && Matches(k,h,screen,Layout.Stacked),"switch to stacked");
+                Assert(Placement.Swap().Result==null && Matches(h,k,screen,Layout.Stacked),"swap top and bottom");
+                Assert(Placement.Adjust(Layout.Equal).Result==null && Matches(h,k,screen,Layout.Equal),"return to equal");
+                Assert(Placement.Swap().Result==null && Matches(k,h,screen,Layout.Equal),"swap before undo");
+                Assert(Placement.Undo().Result==null && Read(h,true)==x && Read(k,true)==y && !Placement.CanUndo && !Placement.CanAdjust,"one undo restores pre-pair bounds after all adjustments");
                 set("limit");
                 Assert(Placement.Pair(a,b).Result!=null && Read(h,true)==x && Read(k,true)==y && !Placement.CanUndo,"second constrained, both windows restored");
                 Assert(Placement.Pair(a,b).Result==null,"pair before manual move");
@@ -65,6 +91,20 @@ class Check {
                 Assert(manual!=right && Placement.Undo().Result!=null && !Placement.CanUndo && Read(h,true)==left && Read(k,true)==manual,"manual movement cancels undo for both");
                 Assert(Placement.Pair(b,a).Result==null && Read(h)==Placement.Half(screen,true) && Read(k)==Placement.Half(screen,false),"reversed pair");
                 Assert(Placement.Undo().Result==null && Read(h,true)==left && Read(k,true)==manual,"reversed pair restore");
+                foreach(bool swap in new[]{false,true}) {
+                    Assert(Placement.Pair(a,b).Result==null && Matches(h,k,screen,Layout.Equal),"pair before external move");
+                    set("move");
+                    var error=swap?Placement.Swap().Result:Placement.Adjust(Layout.Stacked).Result;
+                    Assert(error!=null && !Placement.CanAdjust && !Placement.CanUndo && Read(h,true)==left && Read(k,true)==manual,
+                        "manual movement cancels "+(swap?"swap":"adjustment"));
+                }
+                // Leave only a single-window undo, then let the partner itself return to the right half.
+                Assert(Placement.Snap(a,true).Result==null && Placement.Snap(a,false).Result==null && Placement.CanUndo && !Placement.CanAdjust,"single undo before no-op pair");
+                set("unmove");
+                Assert(Read(h,true)==left && Read(k,true)==right && Placement.Pair(a,b).Result==null && Matches(h,k,screen,Layout.Equal),"no-op pair replaces single undo");
+                Assert(Placement.Swap().Result==null && Matches(k,h,screen,Layout.Equal),"swap newly bound pair");
+                Assert(Placement.Undo().Result==null && Read(h,true)==left && Read(k,true)==right && !Placement.CanUndo,"restore both already aligned windows");
+                set("move");
                 Assert(GetForegroundWindow()==focus && Screen.FromHandle(h).WorkingArea==screen,"pair keeps focus and work area");
                 set("fixed");
                 Assert(Placement.Pair(b,a).Result!=null && Placement.Pair(a,b).Result!=null && Read(h,true)==left,"non-resizable pair declined before move");
@@ -92,6 +132,7 @@ class Check {
                     while ((cmd=Console.ReadLine())!=null) {
                         target.Invoke(new Action(delegate {
                             if (cmd=="move") target.Left+=25;
+                            else if(cmd=="unmove") target.Left-=25;
                             else if(cmd=="limit") target.LimitNext=true;
                             else if(cmd=="min") target.WindowState=FormWindowState.Minimized;
                             else if(cmd=="max") target.WindowState=FormWindowState.Maximized;
@@ -111,6 +152,10 @@ class Check {
         var area=new Rectangle(-1921,-380,1921,1040);
         var l=Placement.Half(area,false);var r=Placement.Half(area,true);
         Assert(l.Left==area.Left && l.Right==r.Left && r.Right==0 && l.Top==r.Top && l.Bottom==area.Bottom && r.Width==961,"negative origin, odd width, adjacent halves");
+        CheckRegions(Layout.Equal,500);
+        CheckRegions(Layout.WideLeft,667);
+        CheckRegions(Layout.WideRight,333);
+        CheckRegions(Layout.Stacked,366);
         Assert(Placement.Snap(null,false).Result!=null && Placement.Undo().Result!=null,"no target, no undo");
         var launch=new ProcessStartInfo(Application.ExecutablePath,"fixture") {
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
@@ -129,6 +174,8 @@ class Check {
                     var result=Placement.Snap(item,right).Result;
                     Console.WriteLine("work="+screen+" frame="+Read(h)+" error="+result);
                     Assert(result==null && Read(h)==Placement.Half(screen,right),"visible work area "+(right?"right":"left"));
+                    Assert(!Placement.CanAdjust && Placement.Adjust(Layout.Stacked).Result!=null && Placement.Swap().Result!=null
+                        && Read(h)==Placement.Half(screen,right),"single snap rejects pair controls");
                     Assert(Placement.CanUndo && Placement.Undo().Result==null && Read(h,true)==original && !Placement.CanUndo,"exact undo");
                 }
                 Assert(Screen.FromHandle(h).WorkingArea==screen,"work area unchanged");

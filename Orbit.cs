@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.8.4.0")]
+[assembly: AssemblyVersion("0.8.5.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -553,17 +553,20 @@ namespace Orbit
                 (inbox.Stars.ContainsKey(s.Id) ? " 收藏" : "")+(NewResult(s) ? " 未读 新结果" : "")))
                 .OrderByDescending(NewResult).ThenByDescending(s=>inbox.Stars.ContainsKey(s.Id));
         }
+        void MarkChoice(Button kind,bool active)
+        {
+            kind.Foreground=Ink(active ? "#93E2FF" : "#B9CDE2");
+            kind.Background=active ? Ink("#213D55") : Brushes.Transparent;
+            kind.FontWeight=active ? FontWeights.SemiBold : FontWeights.Normal;
+            AutomationProperties.SetName(kind,kind.Content+(active ? "，已选中" : ""));
+        }
         void Filter(bool keepSelection=false,string target=null)
         {
             if (reply!=null) return;
             string q = query.Text.Trim();
             Txt("Hint").Text=pairing ? "搜索要并排的窗口" : (string)searchKind.Tag;
-            foreach (Button kind in UI<UniformGrid>("SearchKinds").Children) {
-                kind.Foreground=Ink(kind==searchKind ? "#93E2FF" : "#B9CDE2");
-                kind.Background=kind==searchKind ? Ink("#213D55") : Brushes.Transparent;
-                kind.FontWeight=kind==searchKind ? FontWeights.SemiBold : FontWeights.Normal;
-                AutomationProperties.SetName(kind,kind.Content+(kind==searchKind ? "，已选中" : ""));
-            }
+            foreach (Button kind in UI<UniformGrid>("SearchKinds").Children) MarkChoice(kind,kind==searchKind);
+            ShowLayouts();
             Txt("Hint").Visibility = ShowIf(query.Text.Length==0);
             Btn("Clear").Visibility = ShowIf(query.Text.Length>0);
             var pane=UI<StackPanel>("WindowRows");
@@ -682,9 +685,8 @@ namespace Orbit
         void AfterMove(string error)
         {
             if (closing) return;
-            Btn("UndoLayout").Visibility=ShowIf(Placement.CanUndo);
             if (error!=null) Notify(error);
-            if (page==1 && !compact) query.Focus();
+            if (page==1 && !compact) { Filter(true); query.Focus(); }
         }
         bool SearchKey(Key key,ModifierKeys modifiers)
         {
@@ -739,7 +741,9 @@ namespace Orbit
             {
                 var row = new Button { Height = overview ? 47 : 56, HorizontalContentAlignment=HorizontalAlignment.Stretch,
                     Tag=item, ToolTip=item.Title, Padding=new Thickness(8,0,10,0) };
-                AutomationProperties.SetName(row,(pairing && !overview ? "选择窗口 " : "切换到 ")+item.App+" "+item.Title);
+                int slot=overview || pairing ? -1 : Placement.Slot(item);
+                string side=slot<0 ? "" : Side(Placement.CurrentLayout,slot)+"  ·  ";
+                AutomationProperties.SetName(row,(pairing && !overview ? "选择窗口 " : "切换到 ")+side+item.App+" "+item.Title);
                 var line = new DockPanel();
                 var badge = new Border { Width=30,Height=30,CornerRadius=new CornerRadius(9),Margin=new Thickness(0,0,12,0),Background=Ink("#283445") };
                 if (item.Ai=="Codex" || item.Ai=="ChatGPT") badge.Background = Ink("#E4EFF9");
@@ -754,7 +758,7 @@ namespace Orbit
                 DockPanel.SetDock(arrow,Dock.Right);
                 line.Children.Add(arrow);
                 var title = new StackPanel { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(0,0,10,0) };
-                var primary = TextLabel(item.App,14,"#F2F6FC");
+                var primary = TextLabel(side+item.App,14,"#F2F6FC");
                 primary.FontWeight = FontWeights.SemiBold;
                 title.Children.Add(primary);
                 string note;

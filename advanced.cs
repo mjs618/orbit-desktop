@@ -429,11 +429,15 @@ partial class Probe
             var query=Get<TextBox>("Query");
             query.Text="配对验收";
             await Wait(()=>Rows("WindowRows").Length==2,"both pairing fixtures found");
+            await Click("PairStacked");
+            Check(Get<TextBlock>("LeftSlot").Text.Contains("上方") && !Get<Button>("SwapPair").IsVisible,"vertical slots before pairing");
             var a=Rows("WindowRows").Single(r=>r.ToolTip.ToString().EndsWith(" A"));
             Box x,y,l,r2;
             Check(GetWindowRect(first.MainWindowHandle,out x),"first fixture bounds");
             Check(GetWindowRect(second.MainWindowHandle,out y),"second fixture bounds");
             await Click(a);
+            await Click("PairWideLeft");
+            Check(Get<TextBlock>("RightSlot").Text.Contains("右侧") && Get<TextBlock>("LeftSlot").Text.EndsWith(" A"),"changing layout preserves the first window title");
             query.Text="配对验收";
             await Task.Delay(120);
             Check(Rows("WindowRows").Length==1 && Rows("WindowRows")[0].ToolTip.ToString().EndsWith(" B"),"left fixture excluded from right");
@@ -441,12 +445,32 @@ partial class Probe
             await Click(Rows("WindowRows")[0]);
             await Wait(()=>Get<Button>("UndoLayout").IsVisible,"pair complete with undo available");
             Check(GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2) &&
-                l.L<r2.L && l.R<=r2.L+32 && !x.Equals(l) && !y.Equals(r2),"panel placed both fixtures");
+                l.L<r2.L && l.R<=r2.L+32 && !x.Equals(l) && !y.Equals(r2) && l.R-l.L>1.7*(r2.R-r2.L),"panel placed both fixtures with wide left preset");
+            Check(Get<Button>("SwapPair").IsVisible,"pair controls available");
+            await Click("SwapPair");
+            await Wait(()=>GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2)
+                && l.L>r2.L && r2.R-r2.L>1.7*(l.R-l.L),"swap keeps wide side in panel");
+            await Click("PairStacked");
+            await Wait(()=>GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2)
+                && l.T>r2.T && l.L==r2.L,"stacked layout keeps new order");
+            await Click("PairWideRight");
+            await Wait(()=>GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2)
+                && l.L>r2.L && l.R-l.L>1.7*(r2.R-r2.L),"wide right keeps new order");
+            await Task.Delay(180);
+            Check(Rows("WindowRows").All(row=>AutomationProperties.GetName(row).Contains(row.ToolTip.ToString().EndsWith(" A") ? "右侧" : "左侧")),"windows from the same application show swapped sides");
+            Snap("layouts");
             await Click("UndoLayout");
-            await Wait(()=>!Get<Button>("UndoLayout").IsVisible,"paired undo committed");
+            await Wait(()=>!Get<Button>("UndoLayout").IsVisible && !Get<Button>("PairEqual").IsVisible,"paired undo committed");
             Check(GetWindowRect(first.MainWindowHandle,out l) && GetWindowRect(second.MainWindowHandle,out r2) && x.Equals(l) && y.Equals(r2),"both previous positions restored");
             await Click("TogglePair"); await Click("TogglePair");
             Check(!Get<Grid>("PairBar").IsVisible,"cancel pair before selection");
+            await Click("TogglePair"); await Click("PairStacked");
+            await Click(Rows("WindowRows").Single(r=>r.ToolTip.ToString().EndsWith(" A")));
+            Check(first.CloseMainWindow() && first.WaitForExit(3000),"selected fixture closed");
+            await Click(Rows("WindowRows").Single(r=>r.ToolTip.ToString().EndsWith(" B")));
+            await Wait(()=>Get<TextBlock>("LeftSlot").Text=="选择上方窗口" && Rows("WindowRows").Length==1,"closed first choice resets picker without losing layout");
+            Check(GetWindowRect(second.MainWindowHandle,out r2) && y.Equals(r2),"other window stays in place");
+            await Click("TogglePair");
             await Click("Home");
             string id=Guid.NewGuid().ToString("D");
             string stamp=DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");

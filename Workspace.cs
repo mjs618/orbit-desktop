@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 
 namespace Orbit
@@ -10,50 +11,86 @@ namespace Orbit
     sealed partial class Assistant
     {
         bool pairing;
+        Placement.Layout draftLayout;
         WinItem leftWindow;
         Action<DataObject> writeClipboard=data=>Clipboard.SetDataObject(data,true);
         void WireWorkspace()
         {
             Btn("QuickPair").Click+=delegate { Page(1); SetPairMode(true); };
             Btn("TogglePair").Click+=delegate { SetPairMode(!pairing); };
+            foreach (Placement.Layout layout in Enum.GetValues(typeof(Placement.Layout))) {
+                Btn("Pair"+layout).Click+=async delegate {
+                    if (Placement.Busy) return;
+                    if (pairing) {
+                        draftLayout=layout;
+                        ShowLayouts();
+                        query.Focus();
+                    } else AfterMove(await Placement.Adjust(layout));
+                };
+            }
+            Btn("SwapPair").Click+=async delegate { AfterMove(await Placement.Swap()); };
             Btn("AllFiles").Click+=delegate { CopyBatch(false); };
             Btn("AllPaths").Click+=delegate { CopyBatch(true); };
             AttachTransfer(Btn("AllFiles"),null);
         }
 
-        void SetPairMode(bool on)
+        static string Side(Placement.Layout layout,int slot)
+        {
+            if (layout==Placement.Layout.Stacked) return slot==0 ? "上方" : "下方";
+            return slot==0 ? "左侧" : "右侧";
+        }
+        void ShowLayouts()
+        {
+            bool adjust=Placement.CanAdjust && SearchIncludes("SearchWindows") && !pairing;
+            Btn("UndoLayout").Visibility=ShowIf(Placement.CanUndo && !pairing);
+            UI<UniformGrid>("PairLayouts").Visibility=ShowIf(pairing || adjust);
+            Btn("SwapPair").Visibility=ShowIf(adjust);
+            if (!pairing && !adjust) return;
+            var layout=pairing ? draftLayout : Placement.CurrentLayout;
+            foreach (Button button in UI<UniformGrid>("PairLayouts").Children)
+                if (button.Name!="SwapPair") MarkChoice(button,button.Name=="Pair"+layout);
+            if (!pairing) return;
+            string first=Side(layout,0);
+            Txt("LeftSlot").Text=leftWindow==null ? "选择"+first+"窗口" : first+"  ·  "+leftWindow.Title;
+            Txt("RightSlot").Text=(leftWindow==null ? "选择" : "请选择")+Side(layout,1)+"窗口";
+        }
+        void SetPairMode(bool on,Placement.Layout layout=Placement.Layout.Equal)
         {
             pairing=on;
+            draftLayout=layout;
             leftWindow=null;
             UI<Grid>("PairBar").Visibility=ShowIf(on);
             Btn("TogglePair").Content=on ? "取消并排" : "双窗并排";
-            Txt("LeftSlot").Text="选择左侧窗口";
+            Txt("LeftSlot").Text="";
             Txt("LeftSlot").ToolTip=null;
-            Txt("RightSlot").Text="选择右侧窗口";
             UI<Border>("RightSlotBox").Background=Ink("#1B2A3B");
-            UI<System.Windows.Controls.Primitives.UniformGrid>("SearchKinds").Visibility=ShowIf(!on);
+            UI<UniformGrid>("SearchKinds").Visibility=ShowIf(!on);
             if (on) query.Clear();
             if (page==1 && !compact) { Filter(); query.Focus(); }
         }
         async void ChoosePair(WinItem item)
         {
+            if (Placement.Busy) return;
             if (leftWindow==null) {
-                leftWindow=item;
-                Txt("LeftSlot").Text="左侧   ·   "+item.App;
+                leftWindow=new WinItem { Handle=item.Handle,Pid=item.Pid,Title=item.Title };
                 Txt("LeftSlot").ToolTip=item.Title;
                 UI<Border>("RightSlotBox").Background=Ink("#225579");
-                Txt("RightSlot").Text="请选择右侧窗口";
                 query.Clear();
                 Filter(); query.Focus();
                 return;
             }
             var left=leftWindow;
-            string error=await Placement.Pair(left,item);
+            string error=await Placement.Pair(left,item,draftLayout);
             if (closing) return;
-            if (leftWindow==left) {
+            if (leftWindow==left && error==null) {
+                if (searchKind!=Btn("SearchAll")) searchKind=Btn("SearchWindows");
                 SetPairMode(false);
                 query.Clear();
-                if (error==null) Notify("已并排显示，可撤销本次布局");
+                Notify("已分屏，可直接调比例或交换位置");
+            } else if (leftWindow==left && !Placement.Same(left)) {
+                SetPairMode(true,draftLayout);
+                Refresh();
+                error="第一扇窗口已关闭，请重新选择";
             }
             AfterMove(error);
         }
