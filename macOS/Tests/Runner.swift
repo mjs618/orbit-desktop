@@ -3,6 +3,12 @@ import AppKit
 @main
 struct Checks {
     @MainActor static func main() throws {
+        setbuf(stdout, nil)
+        if CommandLine.arguments.contains("--sessions") {
+            try runSessionTests()
+            print("PASS isolated session files")
+            return
+        }
         let _ = NSApplication.shared
         let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
         let layout = IslandLayout(frame: screen, visible: screen, top: 32,
@@ -18,8 +24,6 @@ struct Checks {
         precondition(!island.attached && island.rect(open: false).maxY == other.maxY - 30)
         precondition(other.contains(island.rect(open: true)) && island.rect(open: true).midX == other.midX)
         print("PASS camera clearance and external screen")
-        try runSessionTests()
-        print("PASS isolated session files")
         try runShelfTests()
         print("PASS file staging and isolated pasteboard")
         try runIslandTests(layout, island)

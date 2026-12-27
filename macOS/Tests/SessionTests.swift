@@ -31,7 +31,22 @@ func runSessionTests() throws {
     let title = #"{"id":"\#(id)","thread_name":" 秋季\n书单 "}"#
     try Data(("bad\n" + title + "\n").utf8).write(to: index)
     let first = try read([done, event("token_count")])
-    precondition(first.count == 1 && first[0].title == "秋季书单" && first[0].project == "读书会")
+    if first.isEmpty {
+        let base = home.standardizedFileURL.resolvingSymlinksInPath()
+        let day = base.appendingPathComponent("sessions", isDirectory: true)
+            .appendingPathComponent(formatter.string(from: now), isDirectory: true)
+        let files = try manager.contentsOfDirectory(at: day, includingPropertiesForKeys: nil)
+        print("Fixture directory canonical:", day.resolvingSymlinksInPath().path == day.path, "entries:", files.count)
+        for url in files {
+            let props = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey])
+            print("Fixture file canonical:", url.resolvingSymlinksInPath().path == url.path,
+                  "regular:", props.isRegularFile == true, "nonlink:", props.isSymbolicLink == false,
+                  "seconds from test clock:", props.contentModificationDate?.timeIntervalSince(now) ?? .nan)
+        }
+    }
+    precondition(first.count == 1, "A valid main session must be listed")
+    precondition(first[0].title == "秋季书单", "Index title must be normalized")
+    precondition(first[0].project == "读书会", "Project name must be extracted")
     precondition(first[0].id == id && first[0].state == .completed && first[0].reply == "书目已整理")
 
     try manager.removeItem(at: index)
