@@ -31,7 +31,7 @@ namespace Orbit
             Txt("LeftSlot").ToolTip=null;
             Txt("RightSlot").Text="选择右侧窗口";
             UI<Border>("RightSlotBox").Background=Ink("#1B2A3B");
-            Txt("Hint").Text=on ? "搜索要并排的窗口" : "搜窗口、会话、暂存文件或常用语";
+            UI<System.Windows.Controls.Primitives.UniformGrid>("SearchKinds").Visibility=ShowIf(!on);
             if (on) query.Clear();
             if (page==1 && !compact) { Filter(); query.Focus(); }
         }
@@ -75,9 +75,9 @@ namespace Orbit
             Notify(paths.Length==1 ? "原文件已移走或当前不可用" : "有文件已移走，请先移除失效项");
             return false;
         }
-        void CopyBatch(bool pathsOnly)
+        void CopyBatch(bool pathsOnly,string file=null)
         {
-            var paths=files.ToArray();
+            var paths=file==null ? files.ToArray() : new[]{file};
             if (!Available(paths)) return;
             if (pathsOnly) CopyText(String.Join(Environment.NewLine,paths));
             else Copy(new DataObject(DataFormats.FileDrop,paths),"已复制 "+paths.Length+" 个文件");

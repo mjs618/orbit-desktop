@@ -484,18 +484,33 @@
         </DockPanel>
       </Border>
       <DockPanel Grid.Row="1">
+        <UniformGrid Name="SearchKinds" DockPanel.Dock="Top" Columns="5" Margin="2,0,2,8">
+          <Button Name="SearchAll" Style="{StaticResource Tab}" Content="综合" Tag="搜窗口、会话、暂存文件或常用语" ToolTip="输入关键词跨类别搜索，留空只显示窗口"/>
+          <Button Name="SearchSessions" Style="{StaticResource Tab}" Content="会话" Tag="搜会话标题、项目、未读或收藏"/>
+          <Button Name="SearchWindows" Style="{StaticResource Tab}" Content="窗口" Tag="搜应用名或窗口标题"/>
+          <Button Name="SearchTexts" Style="{StaticResource Tab}" Content="常用语" Tag="搜常用语和内置提示词标题"/>
+          <Button Name="SearchFiles" Style="{StaticResource Tab}" Content="暂存" Tag="搜暂存文件名"/>
+        </UniformGrid>
         <Grid Name="PairBar" DockPanel.Dock="Top" Height="44" Margin="5,0,3,5" Visibility="Collapsed">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="34"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <Border Background="#213D55" CornerRadius="9"><TextBlock Name="LeftSlot" Foreground="#ACDDFF" HorizontalAlignment="Center" Margin="8,0"/></Border>
           <TextBlock Grid.Column="1" Text="&#xE76C;" FontFamily="Segoe Fluent Icons" Foreground="#8FB1CE" HorizontalAlignment="Center"/>
           <Border Grid.Column="2" Name="RightSlotBox" Background="#1B2A3B" CornerRadius="9"><TextBlock Name="RightSlot" Foreground="#A5BDCF" HorizontalAlignment="Center" Margin="8,0" Text="选择右侧窗口"/></Border>
         </Grid>
-        <ScrollViewer Name="Results" VerticalScrollBarVisibility="Auto"><StackPanel Name="WindowRows"/></ScrollViewer>
+        <Grid>
+          <ScrollViewer Name="Results" VerticalScrollBarVisibility="Auto"><StackPanel Name="WindowRows"/></ScrollViewer>
+          <StackPanel Name="SearchBlank" Visibility="Collapsed" VerticalAlignment="Center" Margin="4,0,4,36">
+            <Control Template="{StaticResource Planet}" Width="84" Height="62" Focusable="False"/>
+            <TextBlock Name="SearchMessage" HorizontalAlignment="Center" FontSize="15" FontWeight="SemiBold" Margin="0,10,0,5"/>
+            <TextBlock Name="SearchTip" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="12"/>
+            <Button Name="SearchWider" Style="{StaticResource Action}" HorizontalAlignment="Center" Content="搜索全部类别" Margin="0,14,0,0"/>
+          </StackPanel>
+        </Grid>
       </DockPanel>
       <DockPanel Grid.Row="2" Margin="6,5,6,0">
         <Button Name="TogglePair" DockPanel.Dock="Right" FontSize="12" Foreground="#9AD9FF" Padding="8,0" Content="双窗并排" Background="#152676AB"/>
         <Button Name="UndoLayout" DockPanel.Dock="Right" FontSize="12" Foreground="#9AD9FF" Padding="8,0" Content="撤销分屏" Visibility="Collapsed"/>
-        <TextBlock DockPanel.Dock="Right" Margin="0,0,6,0" FontSize="12" Foreground="#9DB1C7" Text="↑ ↓ 选择    Enter 确认"/>
+        <TextBlock Name="SearchKeys" DockPanel.Dock="Right" Margin="0,0,8,0" FontSize="12" Foreground="#B5CCE2" Text="↑ ↓ 选择    Enter 确认"/>
         <TextBlock Name="Matches" FontSize="12" Foreground="#9DB1C7"/>
       </DockPanel>
     </Grid>

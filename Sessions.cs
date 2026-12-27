@@ -129,6 +129,13 @@ namespace Orbit
                 pane.Children.Add(more);
             }
         }
+        static bool CanPreview(SessionItem item) { return item.State=="本轮结束" && item.Result!=null; }
+        Button AddPreview(DockPanel line,SessionItem item,string name,bool highlight)
+        {
+            var preview=SessionAction(line,"预览",name,"预览",()=>PreviewReply(item,name));
+            if (highlight) { preview.Background=Ink("#98E1FF"); preview.Foreground=Ink("#11273D"); }
+            return preview;
+        }
         Button SessionAction(DockPanel line,string caption,string title,string hint,Action action,bool symbol=false,bool left=false)
         {
             var b=new Button { Content=caption,ToolTip=hint,Height=30,Margin=new Thickness(left ? 0 : 4,0,left ? 6 : 0,0) };
@@ -168,10 +175,7 @@ namespace Orbit
                     clock.Foreground=Ink(scheduled ? "#89DFFF" : "#9BACBE");
                 }
                 if (fresh && !ready) SessionAction(line,"标已读",name,"标为已读",()=>{ Acknowledge(new[]{s}); UpdateInbox(); }).Background=Brushes.Transparent;
-                if (s.Result!=null && s.State=="本轮结束") {
-                    var preview=SessionAction(line,"预览",name,"预览",()=>PreviewReply(s,name));
-                    if (fresh && !ready) { preview.Background=Ink("#98E1FF"); preview.Foreground=Ink("#11273D"); }
-                }
+                if (CanPreview(s)) AddPreview(line,s,name,fresh && !ready);
             }
             var label=new StackPanel { VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(valid ? 0 : 38,0,6,0) };
             var heading=TextLabel(name,14,"#F0F6FF");

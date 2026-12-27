@@ -303,6 +303,7 @@ namespace Orbit
             QueueResults();
             DrawWeek();
             if (reply!=null) { LoadTitles(); RefreshNextReply(); RefreshReplyActions(); }
+            if ((render || unread!=priorUnread) && page==1 && reply==null && !compact && SearchIncludes("SearchSessions")) Filter(true);
             if ((render || due!=previous || unread!=priorUnread) && page==3 && reply==null && !compact) RenderSessions();
         }
 
@@ -360,7 +361,6 @@ namespace Orbit
                 scanning=false;
                 if (!closing) {
                     UpdateInbox();
-                    if (page==1 && query.Text.Length>0 && !compact) Filter(true);
                     if (rescan || home!=inboxHome) { rescan=false; ScanHistory(true); }
                 }
             }
@@ -385,9 +385,9 @@ namespace Orbit
             } finally {
                 loadingTitles=false;
                 if (!closing && !compact && home==inboxHome) {
-                    if (page==3 && reply==null) RenderSessions();
-                    else if (page==3) RefreshNextReply();
-                    else if (page==1 && query.Text.Length>0) Filter(true);
+                    if (reply!=null) RefreshNextReply();
+                    else if (page==3) RenderSessions();
+                    else if (page==1 && SearchIncludes("SearchSessions")) Filter(true);
                 }
             }
         }

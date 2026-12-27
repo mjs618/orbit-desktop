@@ -92,8 +92,8 @@ namespace Orbit
                 RebuildCatalog();
                 UpdateInbox(refreshRows);
                 if (IsVisible && lastHistory==DateTime.MinValue) ScanHistory();
-                if (!compact && page==1 && (full || (refreshRows && query.Text.Length>0))) Filter(true);
-                if (!compact && page!=3 && meter.Sessions.Any(s=>NewResult(s) && !prior.Sessions.Any(t=>Receipt(t)==Receipt(s))))
+                if (!compact && page==1 && full && !SearchIncludes("SearchSessions")) Filter(true);
+                if (!compact && page!=3 && reply==null && meter.Sessions.Any(s=>NewResult(s) && !prior.Sessions.Any(t=>Receipt(t)==Receipt(s))))
                     Notify("Codex 有新结果，点「会话」查看");
             } catch (Exception) { if (!closing && !compact) Notify("本地记录刷新失败，稍后将重试"); }
             finally {

@@ -48,7 +48,7 @@ namespace Orbit
                 if (next!=null) PreviewReply(next,NameOf(next));
                 else RefreshNextReply();
             };
-            Btn("ReplyBack").Click+=delegate { CloseReply(); };
+            Btn("ReplyBack").Click+=delegate { CloseReply(true); };
             Btn("ReplyStar").Click+=delegate { ToggleStar(reply,Txt("ReplyName").Text); };
             Btn("ReplyRemind").Click+=delegate { ShowReminder(reply); };
             Btn("ReplyDone").Click+=delegate { CompleteReminder(reply); };
@@ -214,10 +214,15 @@ namespace Orbit
             foreach (var entry in examples) SnippetRow(rows,entry);
             UI<ScrollViewer>("LibraryScroll").ScrollToTop();
         }
-        void SnippetRow(StackPanel rows,Snippet item)
+        void SnippetRow(StackPanel rows,Snippet item,bool search=false)
         {
             bool own=item.Id!=null;
             var row=new Button { Height=56,Tag=item.Id,HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(8,0,5,0) };
+            if (search) {
+                row.Tag="text:"+item.Id+":"+item.Title;
+                row.ToolTip=item.Title;
+                row.Padding=new Thickness(15,0,14,0);
+            }
             var line=new DockPanel();
             var icon=Symbol(own ? "\uE840" : "\uE8A4");
             icon.Foreground=Ink(own ? "#8DDCFF" : "#89AAC9");
@@ -231,7 +236,7 @@ namespace Orbit
             var heading=TextLabel(item.Title,14,"#F2F6FC");
             heading.FontWeight=FontWeights.SemiBold;
             label.Children.Add(heading);
-            var detail=TextLabel(own ? "点击查看或编辑" : item.Text,12,"#A9BCD3");
+            var detail=TextLabel(own ? (search ? "常用语   ·   点击查看或编辑" : "点击查看或编辑") : item.Text,12,"#A9BCD3");
             detail.Margin=new Thickness(0,4,0,0);
             label.Children.Add(detail);
             line.Children.Add(label);
@@ -295,7 +300,8 @@ namespace Orbit
         SessionItem NextUnreadReply()
         {
             if (reply==null || !Btn("ReplyCopy").IsVisible) return null;
-            return VisibleItems().FirstOrDefault(s=>NewResult(s) && s.Result!=null &&
+            var items=page==1 ? MatchingSessions(SearchMatcher()) : VisibleItems();
+            return items.FirstOrDefault(s=>NewResult(s) && s.Result!=null &&
                 s.Result.Digest!=null && Receipt(s)!=Receipt(reply));
         }
         void RefreshNextReply()
@@ -328,8 +334,15 @@ namespace Orbit
             CloseReminder();
             EndFind();
             reply=item;
+            UI<Border>("Toast").Visibility=Visibility.Collapsed;
+            UI<Grid>("SearchPanel").Visibility=Visibility.Collapsed;
             UI<Grid>("SessionPanel").Visibility=Visibility.Collapsed;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Visible;
+            var back=Btn("ReplyBack");
+            string destination=page==1 ? "返回搜索" : "返回会话";
+            back.ToolTip=destination+"  Esc";
+            AutomationProperties.SetName(back,destination);
+            if (page==1) back.Focus();
             Txt("ReplyName").Text=title;
             Txt("ReplyName").ToolTip=title;
             Txt("ReplyStamp").Text=When(item.Completed.Value)+" 完成";
@@ -351,9 +364,10 @@ namespace Orbit
                 if (reply==item && !closing) box.Text=ex.Message;
             }
         }
-        void CloseReply()
+        void CloseReply(bool back=false)
         {
             if (reply==null) return;
+            string id=reply.Id;
             CloseReminder();
             reply=null;
             EndFind();
@@ -368,6 +382,11 @@ namespace Orbit
             Txt("ReplyName").ToolTip=null;
             UI<Grid>("ReplyPanel").Visibility=Visibility.Collapsed;
             if (page==3) { UI<Grid>("SessionPanel").Visibility=Visibility.Visible; RenderSessions(); }
+            if (page==1 && back) {
+                UI<Grid>("SearchPanel").Visibility=Visibility.Visible;
+                Filter(true,id);
+                query.Focus();
+            }
         }
     }
 }

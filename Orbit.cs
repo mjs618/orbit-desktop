@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.8.2.0")]
+[assembly: AssemblyVersion("0.8.3.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -48,6 +48,7 @@ namespace Orbit
         readonly Grid root;
         readonly Button[] tabs;
         readonly TextBox query;
+        Button searchKind;
         readonly Forms.NotifyIcon tray;
         readonly Forms.ToolStripMenuItem laterItem=new Forms.ToolStripMenuItem("稍后提醒");
         readonly DispatcherTimer refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
@@ -86,6 +87,10 @@ namespace Orbit
             Content = root;
             tabs = new[] { Btn("Home"), Btn("Find"), Btn("Stash"), Btn("Activity"), Btn("Library") };
             query = UI<TextBox>("Query");
+            searchKind=Btn("SearchAll");
+            foreach (Button kind in UI<UniformGrid>("SearchKinds").Children)
+                kind.Click+=delegate { ChooseKind(kind); };
+            Btn("SearchWider").Click+=delegate { ChooseKind(Btn("SearchAll")); };
             foreach (var tab in tabs)
                 tab.Click += (s,e) => Page(Array.IndexOf(tabs, (Button)s));
             WireText(); WireWorkspace(); WireInbox();
@@ -125,12 +130,8 @@ namespace Orbit
             AttachDrag(UI<Grid>("Header"));
             AttachDrag(UI<Grid>("Compact"));
             Btn("Clear").Click += delegate { query.Clear(); query.Focus(); };
-            query.TextChanged += delegate { Filter(); };
-            query.PreviewKeyDown += (s,e) => {
-                if (e.Key != Key.Enter && e.Key != Key.Down && e.Key != Key.Up) return;
-                MoveSelection(e.Key);
-                e.Handled=true;
-            };
+            query.TextChanged += delegate { if (!compact && page==1 && reply==null) Filter(); };
+            query.PreviewKeyDown += (s,e) => { if (SearchKey(e.Key,Keyboard.Modifiers)) e.Handled=true; };
             PreviewKeyDown += (s,e) => {
                 if (reply!=null && !menu.IsOpen && !dialog && ReaderKey(e.Key,Keyboard.Modifiers)) {
                     e.Handled=true; return;
@@ -148,10 +149,11 @@ namespace Orbit
             };
             KeyDown += (s,e) => {
                 if (e.Key != Key.Escape || menu.IsOpen || dialog) return;
-                if (page == 1 && query.Text.Length > 0) query.Clear();
+                if (reminder!=null) CloseReminder();
+                else if (reply!=null) CloseReply(true);
+                else if (page==1 && query.Text.Length>0) query.Clear();
                 else if (pairing) SetPairMode(false);
-                else if (reminder!=null) CloseReminder();
-                else if (reply!=null) CloseReply();
+                else if (page==1 && searchKind!=Btn("SearchAll")) ChooseKind(Btn("SearchAll"));
                 else if (page==3 && Box("SessionQuery").Text.Length>0) Box("SessionQuery").Clear();
                 else if (page==3 && dayFilter.HasValue) ClearDay();
                 else if (page==4 && editing) LeaveEditor();
@@ -405,8 +407,13 @@ namespace Orbit
             CloseReply();
             CloseReminder();
             dayFilter=null;
-            Box("SessionQuery").Clear();
-            query.Clear();
+            searchKind=Btn("SearchAll");
+            foreach (var input in new[]{query,Box("SessionQuery")}) {
+                input.IsUndoEnabled=false;
+                input.Clear();
+                input.IsUndoEnabled=true;
+            }
+            UI<StackPanel>("WindowRows").Children.Clear();
             Resize(true, WorkArea());
         }
         internal void Open() { Expand(false); }
@@ -518,32 +525,68 @@ namespace Orbit
             if (active) { if (!pinned) Fold(); }
             else if (!compact) { Notify("未能切换窗口，请刷新后重试"); Refresh(); }
         }
-        void Filter(bool keepSelection=false)
+        void ChooseKind(Button kind)
         {
+            searchKind=kind;
+            Filter();
+            query.Focus();
+        }
+        bool SearchIncludes(string kind)
+        {
+            if (pairing) return kind=="SearchWindows";
+            if (searchKind.Name!="SearchAll") return searchKind.Name==kind;
+            return kind=="SearchWindows" || !String.IsNullOrWhiteSpace(query.Text);
+        }
+        Func<string,bool> SearchMatcher()
+        {
+            var terms=query.Text.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
+            return text=>terms.All(t=>text.IndexOf(t,StringComparison.OrdinalIgnoreCase)>=0);
+        }
+        IEnumerable<SessionItem> MatchingSessions(Func<string,bool> matches)
+        {
+            return catalog.Where(s=>ThreadLink(s.Id)!=null && matches(NameOf(s)+" "+s.Project+" Codex 会话"+
+                (inbox.Stars.ContainsKey(s.Id) ? " 收藏" : "")+(NewResult(s) ? " 未读 新结果" : "")))
+                .OrderByDescending(NewResult).ThenByDescending(s=>inbox.Stars.ContainsKey(s.Id));
+        }
+        void Filter(bool keepSelection=false,string target=null)
+        {
+            if (reply!=null) return;
             string q = query.Text.Trim();
+            Txt("Hint").Text=pairing ? "搜索要并排的窗口" : (string)searchKind.Tag;
+            foreach (Button kind in UI<UniformGrid>("SearchKinds").Children) {
+                kind.Foreground=Ink(kind==searchKind ? "#93E2FF" : "#B9CDE2");
+                kind.Background=kind==searchKind ? Ink("#213D55") : Brushes.Transparent;
+                kind.FontWeight=kind==searchKind ? FontWeights.SemiBold : FontWeights.Normal;
+                AutomationProperties.SetName(kind,kind.Content+(kind==searchKind ? "，已选中" : ""));
+            }
             Txt("Hint").Visibility = ShowIf(query.Text.Length==0);
             Btn("Clear").Visibility = ShowIf(query.Text.Length>0);
             var pane=UI<StackPanel>("WindowRows");
             var old=keepSelection ? pane.Children.OfType<Button>().ElementAtOrDefault(selected) : null;
-            object current=old==null ? null : old.Tag;
-            var hits=WindowList.Search(windows,q);
+            object current=target ?? (old==null ? null : old.Tag);
+            var hits=SearchIncludes("SearchWindows") ? WindowList.Search(windows,q) : new List<WinItem>();
             if (pairing && leftWindow!=null) hits=hits.Where(w=>w.Handle!=leftWindow.Handle).ToList();
             Fill(pane,hits,false);
-            if (!pairing && q.Length>0) {
-                var terms=q.Split((char[])null,StringSplitOptions.RemoveEmptyEntries);
-                Func<string,bool> matches=text=>terms.All(t=>text.IndexOf(t,StringComparison.OrdinalIgnoreCase)>=0);
+            var matches=SearchMatcher();
+            if (SearchIncludes("SearchTexts")) {
                 LoadText();
                 foreach (var entry in saved.Concat(examples).Where(x=>matches(x.Title+" 常用语 提示词"))) {
-                    AppendMatch(pane,"text:"+entry.Id+":"+entry.Title,entry.Title,entry.Id==null ? "内置提示词   ·   查看与复制" : "常用语   ·   查看与复制",()=>EditText(entry));
+                    SnippetRow(pane,entry,true);
                 }
+            }
+            if (SearchIncludes("SearchSessions")) {
                 LoadTitles();
-                foreach (var session in catalog.OrderByDescending(NewResult).ThenByDescending(s=>inbox.Stars.ContainsKey(s.Id ?? ""))) {
+                foreach (var session in MatchingSessions(matches)) {
                     string name=NameOf(session);
-                    if (ThreadLink(session.Id)!=null && matches(name+" "+session.Project+" Codex 会话"+(inbox.Stars.ContainsKey(session.Id) ? " 收藏" : "")))
-                        AppendMatch(pane,session.Id,name,"会话   ·   "+session.Project+"   ·   "+(NewResult(session) ? "新结果" : session.State),()=>Visit(session));
+                    string state=NewResult(session) ? "新结果" : session.State;
+                    string hint=state+"   ·   "+session.Project;
+                    if (session.Updated!=DateTime.MinValue) hint+="   ·   "+When(session.Updated);
+                    AppendMatch(pane,session.Id,name,hint,()=>Visit(session),session);
                 }
+            }
+            if (SearchIncludes("SearchFiles")) {
                 foreach (var file in files.Where(f=>matches(Path.GetFileName(f)+" 暂存文件"))) {
-                    AppendMatch(pane,file,Path.GetFileName(file),"暂存文件   ·   拖出使用",()=>{
+                    AppendMatch(pane,file,Path.GetFileName(file),"暂存文件   ·   点击定位",()=>{
                         Page(2);
                         var fileRows=UI<StackPanel>("FileRows").Children.OfType<DockPanel>();
                         foreach (var other in fileRows) other.Background=Brushes.Transparent;
@@ -553,32 +596,64 @@ namespace Orbit
                 }
             }
             var buttons=pane.Children.OfType<Button>().ToList();
-            Txt("Matches").Text=buttons.Count+(q.Length==0 ? " 个窗口" : " 个结果");
+            bool blank=buttons.Count==0;
+            UI<StackPanel>("SearchBlank").Visibility=ShowIf(blank);
+            if (blank) {
+                bool all=searchKind.Name=="SearchAll" && !pairing;
+                Txt("SearchMessage").Text=q.Length>0 ? "没有找到匹配项" : pairing ? "没有可选窗口" :
+                    all ? "从关键词开始" : searchKind.Name=="SearchFiles" ? "暂存区为空" : "暂无可用"+searchKind.Content;
+                Txt("SearchTip").Text=q.Length>0 ? "试试更短的词，或用空格分开多个关键词" :
+                    pairing ? "打开两个普通窗口后再试" : all ? "也可以选一个类别，直接浏览" :
+                    searchKind.Name=="SearchFiles" ? "把文件拖到面板上即可添加" : "打开对应内容后再试";
+                Btn("SearchWider").Visibility=ShowIf(!pairing && !all && q.Length>0);
+            }
+            Txt("SearchKeys").Visibility=ShowIf(!blank);
+            bool onlyWindows=pairing || searchKind.Name=="SearchWindows" || (q.Length==0 && searchKind.Name=="SearchAll");
+            Txt("Matches").Text=buttons.Count+(onlyWindows ? " 个窗口" : " 个结果");
             var win=current as WinItem;
             selected=current==null ? 0 : win!=null ? Math.Max(0,hits.FindIndex(a=>a.Handle==win.Handle && a.Pid==win.Pid)) :
                 Math.Max(0,buttons.FindIndex(b=>Equals(b.Tag,current)));
-            if (selected==0) UI<ScrollViewer>("Results").ScrollToTop();
+            if (!keepSelection) UI<ScrollViewer>("Results").ScrollToTop();
             MoveSelection(Key.None);
+            if (target!=null && buttons.Count>0) {
+                pane.UpdateLayout();
+                buttons[selected].BringIntoView();
+            }
         }
-        void AppendMatch(StackPanel pane,string id,string name,string hint,Action action)
+        void AppendMatch(StackPanel pane,string id,string name,string hint,Action action,SessionItem session=null)
         {
-            if (pane.Children.Count==1 && pane.Children[0] is TextBlock) pane.Children.Clear();
             var row=new Button { Tag=id,Height=56,Padding=new Thickness(15,0,14,0),ToolTip=name,HorizontalContentAlignment=HorizontalAlignment.Stretch };
             var line=new DockPanel();
-            var icon=Symbol(id.StartsWith("text:") ? "\uE8A4" : files.Contains(id) ? "\uE8B7" : "\uE8F2");
+            var icon=Symbol(session==null ? "\uE8B7" : "\uE8F2");
+            if (session!=null && inbox.Stars.ContainsKey(id)) icon.Text="\uE735";
             icon.FontSize=17;
             icon.Foreground=Ink("#89D9FF");
-            icon.Margin=new Thickness(0,0,18,0);
+            icon.Margin=new Thickness(0,0,15,0);
             line.Children.Add(icon);
-            var arrow=Symbol("\uE76C");
-            DockPanel.SetDock(arrow,Dock.Right);
-            line.Children.Add(arrow);
+            bool fresh=session!=null && NewResult(session);
+            if (session==null) {
+                row.ToolTip=id;
+                var copy=SessionAction(line,"复制文件",name,"复制文件",()=>CopyBatch(false,id));
+                copy.ToolTip="复制这个文件，或拖到其他窗口";
+                AttachTransfer(copy,id);
+            } else if (CanPreview(session)) {
+                row.CommandParameter=session;
+                AddPreview(line,session,name,fresh).ToolTip="在 Orbit 预览   Ctrl + Enter";
+            } else {
+                var arrow=Symbol("\uE76C");
+                DockPanel.SetDock(arrow,Dock.Right);
+                line.Children.Add(arrow);
+            }
             var label=new StackPanel { VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0) };
-            label.Children.Add(TextLabel(name,14,"#EFF6FF"));
-            label.Children.Add(TextLabel(hint,12,"#A4BBD1"));
+            var title=TextLabel(name,14,"#EFF6FF");
+            if (fresh) title.FontWeight=FontWeights.SemiBold;
+            label.Children.Add(title);
+            var note=TextLabel(hint,12,fresh ? "#94DEFF" : "#AFC4DA");
+            note.Margin=new Thickness(0,3,0,0);
+            label.Children.Add(note);
             line.Children.Add(label);
             row.Content=line;
-            row.Click+=delegate { action(); };
+            row.Click+=(sender,e)=>{ if (e.OriginalSource==row) action(); };
             AutomationProperties.SetName(row,name+"，"+hint);
             pane.Children.Add(row);
         }
@@ -606,6 +681,19 @@ namespace Orbit
             if (error!=null) Notify(error);
             if (page==1 && !compact) query.Focus();
         }
+        bool SearchKey(Key key,ModifierKeys modifiers)
+        {
+            if (key==Key.Enter && modifiers==ModifierKeys.Control) {
+                var row=UI<StackPanel>("WindowRows").Children.OfType<Button>().ElementAtOrDefault(selected);
+                var item=row==null ? null : row.CommandParameter as SessionItem;
+                if (item!=null) PreviewReply(item,NameOf(item));
+                else Notify("请选择有“预览”按钮的会话");
+                return true;
+            }
+            if (key!=Key.Enter && key!=Key.Down && key!=Key.Up) return false;
+            MoveSelection(key);
+            return true;
+        }
         void MoveSelection(Key key)
         {
             var rows=UI<StackPanel>("WindowRows").Children.OfType<Button>().ToArray();
@@ -614,8 +702,9 @@ namespace Orbit
             rows[selected].Background=Brushes.Transparent;
             int diff=key==Key.Down ? 1 : key==Key.Up ? -1 : 0;
             selected=(selected+rows.Length+diff)%rows.Length;
+            Txt("SearchKeys").Text=rows[selected].CommandParameter is SessionItem ? "Enter 打开    Ctrl + Enter 预览" : "↑ ↓ 选择    Enter 确认";
             rows[selected].Background=Ink("#293F57");
-            rows[selected].BringIntoView();
+            if (key!=Key.None) rows[selected].BringIntoView();
         }
         static TextBlock TextLabel(string text, double size, string color)
         {
@@ -640,14 +729,6 @@ namespace Orbit
                     foreach (var item in examples) SnippetRow(target,item);
                     return;
                 }
-            }
-            if (items.Count==0)
-            {
-                var none = TextLabel("没有找到匹配项",13,"#A9BBD1");
-                none.Margin = new Thickness(6,24,6,0);
-                none.HorizontalAlignment = HorizontalAlignment.Center;
-                target.Children.Add(none);
-                return;
             }
             foreach (var item in items)
             {
