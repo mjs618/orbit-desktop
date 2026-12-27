@@ -89,30 +89,15 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     try replay(from: .peek, hold: 1.45)
     try capture("sessions")
     precondition(model.open && window.canBecomeKey && model.unread.count == 2)
-    model.onlyUnread = true
-    precondition(model.filtered.count == 2)
-    model.query = "星空 器材"
-    precondition(model.filtered.map(\.id) == [items[1].id])
-    model.preview(first)
-    precondition(model.unread[id] == nil && model.reading == first)
-    precondition(model.filtered.map(\.id) == [items[1].id])
-    try capture("reply")
-    model.apply(nil, since: now.addingTimeInterval(-300))
-    model.apply(items, since: now.addingTimeInterval(-300))
-    precondition(model.unread[id] == nil && model.unread.count == 1)
-    let newer = record("新的一轮", "星空计划", 0, .completed, id)
-    model.apply([newer], since: now.addingTimeInterval(-300))
-    model.acknowledge(first)
-    precondition(model.reading == first && model.unread[id] == newer.date)
-    escape()
-    precondition(model.open && model.reading == nil && !model.query.isEmpty)
-    escape()
-    precondition(model.open && model.query.isEmpty)
     let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
                                windowNumber: window.windowNumber, context: nil, characters: "3",
                                charactersIgnoringModifiers: "3", isARepeat: false, keyCode: 20)!
     precondition(window.performKeyEquivalent(with: key) && model.tab == .focus)
     model.clock = FocusClock(minutes: 25, paused: 1122)
+    for _ in 0..<5 {
+        wait(0.03)
+        try reel.append(view, delay: 0.03)
+    }
     try capture("focus")
     try reel.append(view, delay: 1.25)
     model.pinned = true
@@ -129,6 +114,32 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     model.targetDrop(false)
     try replay(from: .peek, hold: 0.40)
     try reel.save()
+    model.show(.sessions)
+    wait(0.45)
+    model.onlyUnread = true
+    precondition(model.filtered.count == 2)
+    model.query = "星空 器材"
+    precondition(model.filtered.map(\.id) == [items[1].id])
+    model.preview(first)
+    precondition(model.unread[id] == nil && model.reading == first)
+    precondition(model.filtered.map(\.id) == [items[1].id])
+    try capture("reply")
+    model.apply(nil, since: now.addingTimeInterval(-300))
+    model.apply(items, since: now.addingTimeInterval(-300))
+    precondition(model.unread[id] == nil && model.unread.count == 1 && model.onlyUnread)
+    let newer = record("新的一轮", "星空计划", 0, .completed, id)
+    model.apply([newer], since: now.addingTimeInterval(-300))
+    model.acknowledge(first)
+    precondition(model.reading == first && model.unread[id] == newer.date)
+    escape()
+    precondition(model.open && model.reading == nil && !model.query.isEmpty)
+    escape()
+    precondition(model.open && model.query.isEmpty)
+    escape()
+    precondition(model.open && !model.onlyUnread)
+    escape()
+    wait(0.30)
+    precondition(!model.open)
     model.hover(true)
     controller.outsideClick()
     wait(0.30)
@@ -137,9 +148,41 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     model.hover(true)
     wait(0.30)
     precondition(model.stage == .compact)
+    // App-local events exercise the SwiftUI button and its competing drag gesture.
+    func pointer(x: CGFloat, from: CGFloat, to: CGFloat? = nil) {
+        let types: [NSEvent.EventType] = to == nil ? [.leftMouseDown, .leftMouseUp]
+            : [.leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseUp]
+        for (i, type) in types.enumerated() {
+            let y = from + ((to ?? from) - from) * CGFloat(i) / CGFloat(types.count - 1)
+            let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: view.bounds.height - y),
+                                           modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + Double(i) * 0.02,
+                                           windowNumber: window.windowNumber, context: nil,
+                                           eventNumber: i + 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+            NSApp.postEvent(event, atStart: false)
+        }
+        while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+                                          until: .distantPast, inMode: .default, dequeue: true) {
+            if event.window == window { window.sendEvent(event) }
+        }
+        wait(0.46)
+    }
+    pointer(x: 34, from: 18)
+    precondition(model.open, "Clicking the planet must expand")
+    pointer(x: 60, from: 30, to: 4)
+    precondition(!model.open, "Dragging up must fold")
+    pointer(x: 34, from: 4, to: 30)
+    precondition(model.open, "Dragging down must expand")
+    pointer(x: 60, from: 18)
+    precondition(!model.open, "Clicking the strip must fold")
+    print("PASS native click, drag up, drag down and click to close")
     model.hoverEnabled = true
     model.hover(true)
-    wait(0.31)
+    wait(0.55)
+    pointer(x: view.bounds.width - 29, from: 59)
+    precondition(model.stage == .peek && model.clock.deadline != nil && !window.isKeyWindow, "Quick start")
+    pointer(x: view.bounds.width - 29, from: 59)
+    precondition(model.stage == .peek && model.clock.paused != nil && !window.isKeyWindow, "Quick pause")
+    print("PASS quick timer controls without taking keyboard focus")
     model.hover(false)
     wait(0.46)
     precondition(model.stage == .compact)

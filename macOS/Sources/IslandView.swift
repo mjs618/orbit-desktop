@@ -19,7 +19,7 @@ private struct IslandShape: Shape {
         path.addQuadCurve(to: CGPoint(x: rect.width - r, y: rect.height),
                           control: CGPoint(x: rect.width, y: rect.height))
         path.addLine(to: CGPoint(x: r, y: rect.height))
-        path.addQuadCurve(to: CGPoint(x: 0, y: rect.height), control: CGPoint(x: 0, y: rect.height))
+        path.addQuadCurve(to: CGPoint(x: 0, y: rect.height - r), control: CGPoint(x: 0, y: rect.height))
         path.closeSubpath()
         return path
     }
@@ -62,22 +62,26 @@ struct IslandView: View {
                         .background(sky.opacity(0.10))
                         .offset(y: layout.barHeight)
                         .allowsHitTesting(false)
-                } else if model.open {
+                } else if model.open || (model.stage == .compact && depth > 56) {
+                    let full = layout.rect(.expanded)
+                    let reveal = max(0, min(1, (depth - 56) / 235))
                     workspace
-                        .frame(width: layout.rect(.expanded).width, height: layout.rect(.expanded).height - layout.barHeight,
-                               alignment: .top)
-                        .opacity(min(1, Double(max(0, depth - 20)) / 165))
-                        .offset(y: layout.barHeight + 8 * (1 - progress))
-                        .transition(.opacity)
+                        .frame(width: full.width, height: full.height - layout.barHeight, alignment: .top)
+                        .scaleEffect(min(1, size.width / full.width), anchor: .top)
+                        .opacity(Double(reveal))
+                        .offset(y: layout.barHeight + 6 * (1 - reveal))
+                        .allowsHitTesting(model.open)
+                        .accessibilityHidden(!model.open)
                 } else if model.stage == .peek {
                     shortcuts
                         .frame(width: layout.rect(.peek).width, height: 46)
+                        .scaleEffect(min(1, size.width / layout.rect(.peek).width), anchor: .top)
                         .opacity(Double(progress)).offset(y: layout.barHeight)
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .background {
-                LinearGradient(colors: [.black, Color(red: 0.05, green: 0.075, blue: 0.10), .black],
+                LinearGradient(colors: [.black, .black, Color(red: 0.047, green: 0.065, blue: 0.086), .black],
                                startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .bottom) {
@@ -126,18 +130,18 @@ struct IslandView: View {
 
     private func strip(width: CGFloat, progress: CGFloat) -> some View {
         let wing = max(0, (width - model.layout.gap) / 2)
+        let label = model.layout.attached ? min(1, max(0, (wing - 67) / 21)) : 1
         return Button {
             if model.open { model.close() } else { model.show() }
         } label: {
             HStack(spacing: 0) {
-                HStack(spacing: 5) {
+                HStack(spacing: 5 * label) {
                     Planet()
                         .rotationEffect(.degrees(reduceMotion ? 0 : Double(progress) * 14))
                         .scaleEffect(reduceMotion ? 1 : 1 + progress * 0.10)
-                    if !model.layout.attached || wing >= 84 {
-                        Text("Orbit").font(.system(size: 14, weight: .semibold))
-                            .opacity(model.layout.attached ? Double(min(1, (wing - 84) / 14)) : 1)
-                    }
+                    Text("Orbit").font(.system(size: 14, weight: .semibold)).fixedSize()
+                        .frame(width: 36 * label, alignment: .leading)
+                        .opacity(Double(label)).clipped()
                 }.frame(width: wing)
                 Color.clear.frame(width: model.layout.gap)
                 HStack(spacing: 4) {
@@ -183,8 +187,8 @@ struct IslandView: View {
         HStack(spacing: 6) {
             ForEach(SectionTab.allCases, id: \.self) { kind in
                 Button {
-                    if kind == .sessions { model.onlyUnread = !model.unread.isEmpty }
                     model.show(kind)
+                    if kind == .sessions { model.onlyUnread = !model.unread.isEmpty }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: kind.icon).foregroundStyle(sky)

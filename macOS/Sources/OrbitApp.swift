@@ -154,6 +154,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
         let move = IslandMotion(from: panel.frame, to: model.layout.rect(model.stage))
         guard animated, move.from != move.to else {
             panel.setFrame(move.to, display: true)
+            if !model.open { model.clearDetail() }
             return
         }
         // Start the next motion from the currently displayed frame, even mid-reversal.
@@ -167,6 +168,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
                 if elapsed >= move.duration {
                     tick.invalidate()
                     self.animator = nil
+                    if !self.model.open { self.model.clearDetail() }
                 }
             }
         }

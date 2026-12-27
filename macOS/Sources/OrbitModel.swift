@@ -135,6 +135,7 @@ final class OrbitModel: ObservableObject {
     }
 
     func show(_ page: SectionTab? = nil) {
+        if !open { clearDetail() }
         dropping = false
         if let page {
             reading = nil
@@ -145,12 +146,16 @@ final class OrbitModel: ObservableObject {
     }
 
     func close() {
+        dropping = false
+        move(to: .compact)
+    }
+
+    // Keep the current page during the fold so clearing a filter cannot reveal other titles.
+    func clearDetail() {
         query = ""
         onlyUnread = false
         reading = nil
         message = ""
-        dropping = false
-        move(to: .compact)
     }
 
     func escape() {
@@ -188,7 +193,7 @@ final class OrbitModel: ObservableObject {
             next[item.id] = item.date
         }
         if unread != next { unread = next }
-        if next.isEmpty { onlyUnread = false }
+        if result != nil && next.isEmpty { onlyUnread = false }
         if sessions != items { sessions = items }
     }
 
