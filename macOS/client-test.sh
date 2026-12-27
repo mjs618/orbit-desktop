@@ -26,10 +26,12 @@ curl --proto '=https' --proto-redir '=https' -fsSL --max-time 180 --retry 1 \
 hdiutil attach -readonly -nobrowse -mountpoint "$lab/disk" "$lab/installer.dmg" >/dev/null
 trap 'hdiutil detach "$lab/disk" -quiet' EXIT
 apps=("$lab/disk/"*.app)
-app="$lab/Codex.app"
+app="$RUNNER_TEMP/Codex.app"
+[[ ! -e "$app" ]]
 ditto "${apps[0]}" "$app"
 codesign --verify -R='identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
 echo "PASS official desktop code signature"
+/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist" || true
 ORBIT_WAIT_FOR_WATCH=1 python3 -u -B Tests/SessionFixture.py "$cli" "$lab/fixture" &
 fixture=$!
 status=0

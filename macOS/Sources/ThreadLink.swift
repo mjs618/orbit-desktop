@@ -28,17 +28,33 @@ enum ThreadLink {
     @MainActor
     static func open(_ id: UUID, home: URL) async -> Bool {
         let workspace = NSWorkspace.shared
-        guard let url = url(for: id),
-              let app = workspace.urlForApplication(withBundleIdentifier: bundleID) else { return false }
+        guard let url = url(for: id) else { return false }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .first(where: { !$0.isTerminated })?.bundleURL
+        guard let app = running ?? workspace.urlForApplication(withBundleIdentifier: bundleID) else {
+            #if ORBIT_TESTS
+            print("INFO official desktop not registered")
+            #endif
+            return false
+        }
         let verified = await Task.detached(priority: .userInitiated) { trusted(app) }.value
+        #if ORBIT_TESTS
+        print("INFO client running \(running != nil), verified \(verified)")
+        #endif
         guard verified else { return false }
         let options = NSWorkspace.OpenConfiguration()
         options.activates = true
-        options.environment = ["CODEX_HOME": home.path]
+        if running == nil { options.environment = ["CODEX_HOME": home.path] }
         do {
             let target = try await workspace.open([url], withApplicationAt: app, configuration: options)
+            #if ORBIT_TESTS
+            print("INFO returned expected bundle \(target.bundleIdentifier == bundleID), active process \(!target.isTerminated)")
+            #endif
             return target.bundleIdentifier == bundleID && !target.isTerminated
         } catch {
+            #if ORBIT_TESTS
+            print("INFO desktop launch error \((error as NSError).code)")
+            #endif
             return false
         }
     }
