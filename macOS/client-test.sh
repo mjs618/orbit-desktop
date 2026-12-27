@@ -5,7 +5,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 lab=$(mktemp -d "$RUNNER_TEMP/orbit-test.XXXXXX")
 mkdir -p "$lab/disk" "$lab/fixture"
-if [[ "$(uname -m)" == arm64 ]]; then image=Codex.dmg; else image=Codex-latest-x64.dmg; fi
+if [[ "$(uname -m)" == arm64 ]]; then
+    image=Codex.dmg
+    name=codex-aarch64-apple-darwin
+    checksum=c48824462fc57681eafb0925d97b11b589010475613904f570b42fea53e240d5
+else
+    image=Codex-latest-x64.dmg
+    name=codex-x86_64-apple-darwin
+    checksum=db0c38713c36199b12e7c8d1629386c35a4ce8f99e1c9ce72f1725a74df67b57
+fi
 curl --proto '=https' --proto-redir '=https' -fsSL --max-time 180 --retry 1 \
     "https://persistent.oaistatic.com/codex-app-prod/$image" -o "$lab/installer.dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$lab/disk" "$lab/installer.dmg" >/dev/null
@@ -15,8 +23,13 @@ app="$lab/Codex.app"
 ditto "${apps[0]}" "$app"
 codesign --verify -R='identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
 echo "PASS official desktop code signature"
-cli="$app/Contents/Resources/codex"
-[[ -x "$cli" ]] || { echo "Bundled CLI unavailable"; exit 1; }
+curl --proto '=https' --proto-redir '=https' -fsSL --max-time 180 --retry 1 \
+    "https://github.com/openai/codex/releases/download/rust-v0.166.0/$name.tar.gz" -o "$lab/cli.tar.gz"
+echo "$checksum  $lab/cli.tar.gz" | shasum -a 256 -c - >/dev/null
+tar -xzf "$lab/cli.tar.gz" -C "$lab"
+cli="$lab/$name"
 "$cli" --version
-python3 -B Tests/SessionFixture.py "$cli" "$lab/fixture"
+ORBIT_WAIT_FOR_WATCH=1 python3 -B Tests/SessionFixture.py "$cli" "$lab/fixture" &
+fixture=$!
 ./build/OrbitTests --client "$lab/fixture" "$app"
+wait "$fixture"

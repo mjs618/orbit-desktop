@@ -48,8 +48,9 @@ final class IslandController: NSObject, NSApplicationDelegate {
     private var timer: Timer?
     private var animator: Timer?
     private var nextRead = Date.distantPast
+    private var lastRead = Date.distantPast
+    private var watch: SessionWatch?
     private var floating = false
-    private var hidden = false
 
     static func layout(floating: Bool) -> IslandLayout? {
         let screens = NSScreen.screens
@@ -68,6 +69,7 @@ final class IslandController: NSObject, NSApplicationDelegate {
             : URL(fileURLWithPath: (configured as NSString).expandingTildeInPath, isDirectory: true)
         install(layout: layout, home: home)
         model.hoverEnabled = !UserDefaults.standard.bool(forKey: "disableHover")
+        model.alertsEnabled = !UserDefaults.standard.bool(forKey: "disableNotices")
         installMenu()
         panel.orderFrontRegardless()
         if CommandLine.arguments.contains("--smoke-test") {
@@ -93,6 +95,14 @@ final class IslandController: NSObject, NSApplicationDelegate {
             name: NSWorkspace.didWakeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reposition),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        startMonitoring(home: home)
+    }
+
+    func startMonitoring(home: URL) {
+        watch = SessionWatch(home: home) { [weak self] in
+            guard let self, !self.model.hidden else { return }
+            self.nextRead = min(self.nextRead, self.lastRead.addingTimeInterval(2))
+        }
         pulse()
         let beat = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pulse() }
@@ -130,21 +140,22 @@ final class IslandController: NSObject, NSApplicationDelegate {
     private func pulse() {
         let now = Date()
         model.tick(at: now)
-        if !hidden && now >= nextRead {
+        if !model.hidden && !model.refreshing && now >= nextRead {
+            lastRead = now
             model.refresh()
             nextRead = now.addingTimeInterval(model.open && model.tab == .sessions ? 12 : 30)
         }
     }
 
     private func changeStage() {
-        resize(animated: !hidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        resize(animated: !model.hidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if model.open {
             panel.makeKeyAndOrderFront(nil)
             if model.tab == .sessions { nextRead = .distantPast }
         } else if panel.isKeyWindow {
             panel.makeFirstResponder(nil)
             panel.orderOut(nil)
-            if !hidden { panel.orderFrontRegardless() }
+            if !model.hidden { panel.orderFrontRegardless() }
         }
     }
 
@@ -209,13 +220,16 @@ final class IslandController: NSObject, NSApplicationDelegate {
         add("使用浮动胶囊", #selector(toggleFloating(_:)))
         add("悬停速览", #selector(toggleHover(_:)))
         menu.items.last?.state = model.hoverEnabled ? .on : .off
+        add("灵动岛提醒", #selector(toggleNotices(_:)))
+        menu.items.last?.state = model.alertsEnabled ? .on : .off
+        add("试播提醒", #selector(sampleNotice))
         menu.addItem(.separator())
         add("退出 Orbit", #selector(quit))
         status.menu = menu
     }
 
     @objc private func reveal() {
-        hidden = false
+        model.hidden = false
         status.menu?.item(at: 1)?.title = "隐藏灵动岛"
         panel.orderFrontRegardless()
         model.show()
@@ -224,9 +238,9 @@ final class IslandController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleHidden(_ item: NSMenuItem) {
-        hidden.toggle()
-        item.title = hidden ? "显示灵动岛" : "隐藏灵动岛"
-        if hidden { model.close(); panel.orderOut(nil) }
+        model.hidden.toggle()
+        item.title = model.hidden ? "显示灵动岛" : "隐藏灵动岛"
+        if model.hidden { model.close(); panel.orderOut(nil) }
         else { panel.orderFrontRegardless(); nextRead = .distantPast }
     }
 
@@ -243,9 +257,24 @@ final class IslandController: NSObject, NSApplicationDelegate {
         model.cancelPeek()
     }
 
+    @objc private func toggleNotices(_ item: NSMenuItem) {
+        model.alertsEnabled.toggle()
+        UserDefaults.standard.set(!model.alertsEnabled, forKey: "disableNotices")
+        item.state = model.alertsEnabled ? .on : .off
+    }
+
+    @objc private func sampleNotice() {
+        model.hidden = false
+        status.menu?.item(at: 1)?.title = "隐藏灵动岛"
+        model.close()
+        panel.orderFrontRegardless()
+        model.present(.sample)
+    }
+
     @objc private func quit() { NSApp.terminate(nil) }
 
     func applicationWillTerminate(_ notification: Notification) {
+        watch = nil
         timer?.invalidate()
         animator?.invalidate()
         if let monitor { NSEvent.removeMonitor(monitor) }

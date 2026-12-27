@@ -38,6 +38,9 @@ struct Checks {
             }
         }
         print("PASS camera clearance and external screen")
+        if CommandLine.arguments.contains("--client") {
+            precondition(ProcessInfo.processInfo.environment["ORBIT_RUNNER"] == "github-hosted")
+        }
         if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--client" {
             try runClientTests(layout, root: URL(fileURLWithPath: CommandLine.arguments[2]),
                                app: URL(fileURLWithPath: CommandLine.arguments[3]))

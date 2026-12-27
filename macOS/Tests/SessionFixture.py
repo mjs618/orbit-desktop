@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -81,6 +82,14 @@ def run():
         raise FileExistsError()
     home = root / "codex"
     home.mkdir(mode=0o700)
+    if os.getenv("ORBIT_WAIT_FOR_WATCH") == "1":
+        (home / "sessions").mkdir()
+        for _ in range(300):
+            if (root / "watch.active").exists():
+                break
+            time.sleep(0.1)
+        else:
+            raise TimeoutError()
     config = home / "config.toml"
     with HTTPServer((HOST, 0), LocalResponse) as http:
         http.handle_error = lambda *_: None

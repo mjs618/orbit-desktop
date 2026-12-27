@@ -48,6 +48,18 @@ struct FocusClock {
 
 @MainActor
 final class OrbitModel: ObservableObject {
+    enum Notice { case results, focus, sample }
+    @Published private(set) var notice: Notice?
+    @Published private(set) var expires: Date?
+    private var timeout: Task<Void, Never>?
+    private var announced = [UUID: Date]()
+    private var alertsAfter = Date()
+    var alertsEnabled = true {
+        didSet { resetAlerts() }
+    }
+    var hidden = false {
+        didSet { resetAlerts() }
+    }
     let shelf = FileShelf()
     @Published private(set) var stage = IslandStage.compact
     @Published private(set) var dropping = false
@@ -104,8 +116,55 @@ final class OrbitModel: ObservableObject {
         now = date
         if clock.seconds(at: date) == 0 {
             clock.update(at: date)
-            if open && tab != .focus { tell("专注结束，休息一下") }
+            present(.focus)
         }
+    }
+
+    private func resetAlerts() {
+        alertsAfter = Date()
+        if notice != nil { cancelPeek() }
+    }
+
+    func present(_ kind: Notice) {
+        guard !hidden, !dropping, alertsEnabled || kind == .sample else { return }
+        if open {
+            if kind == .focus && tab != .focus { tell("专注结束，休息一下") }
+            if kind == .results && (tab != .sessions || reading != nil) { tell("有新结果，点会话查看") }
+            return
+        }
+        // Don't replace shortcut buttons under a user's pointer.
+        guard stage == .compact || notice != nil else { return }
+        if notice == .focus && kind == .results { return }
+        let held = notice != nil && expires == nil
+        notice = kind
+        move(to: .peek)
+        if !held { expireNotice() }
+    }
+
+    private func expireNotice() {
+        timeout?.cancel()
+        expires = Date().addingTimeInterval(5)
+        timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { self?.cancelPeek() }
+        }
+    }
+
+    private func clearNotice() {
+        timeout?.cancel()
+        expires = nil
+        notice = nil
+    }
+
+    func revealNotice(inClient: Bool = false) {
+        guard let kind = notice else { return }
+        if kind == .focus { show(.focus); return }
+        show(.sessions)
+        guard kind == .results else { return }
+        onlyUnread = !unread.isEmpty
+        guard onlyUnread, unread.count == 1, let item = filtered.first else { return }
+        if inClient { visit(item) }
+        else if item.reply != nil { preview(item) }
     }
 
     private func move(to target: IslandStage) {
@@ -117,7 +176,12 @@ final class OrbitModel: ObservableObject {
 
     func hover(_ inside: Bool) {
         hoverDelay?.cancel()
-        guard !open, !dropping, hoverEnabled, inside == (stage == .compact) else { return }
+        if notice != nil {
+            if inside { timeout?.cancel(); expires = nil }
+            else { expireNotice() }
+            return
+        }
+        guard !hidden, !open, !dropping, hoverEnabled, inside == (stage == .compact) else { return }
         hoverDelay = Task { [weak self] in
             try? await Task.sleep(nanoseconds: inside ? 220_000_000 : 180_000_000)
             guard !Task.isCancelled else { return }
@@ -127,16 +191,19 @@ final class OrbitModel: ObservableObject {
 
     func targetDrop(_ active: Bool) {
         guard dropping != active else { return }
+        clearNotice()
         dropping = active
         if !open { move(to: active ? .peek : .compact) }
     }
 
     func cancelPeek() {
+        clearNotice()
         dropping = false
         if !open { move(to: .compact) }
     }
 
     func show(_ page: SectionTab? = nil) {
+        clearNotice()
         navigation &+= 1
         if !open { clearDetail() }
         dropping = false
@@ -149,6 +216,7 @@ final class OrbitModel: ObservableObject {
     }
 
     func close() {
+        clearNotice()
         navigation &+= 1
         dropping = false
         move(to: .compact)
@@ -199,6 +267,13 @@ final class OrbitModel: ObservableObject {
         if unread != next { unread = next }
         if result != nil && next.isEmpty { onlyUnread = false }
         if sessions != items { sessions = items }
+        if next.isEmpty && notice == .results { cancelPeek() }
+        var fresh = false
+        for (id, stamp) in next where stamp > (announced[id] ?? alertsAfter) && stamp > alertsAfter {
+            announced[id] = stamp
+            fresh = true
+        }
+        if fresh { present(.results) }
     }
 
     func acknowledge(_ item: OrbitSession) {

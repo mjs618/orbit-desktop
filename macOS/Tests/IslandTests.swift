@@ -148,22 +148,8 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     model.hover(true)
     wait(0.30)
     precondition(model.stage == .compact)
-    // App-local events exercise the SwiftUI button and its competing drag gesture.
     func pointer(x: CGFloat, from: CGFloat, to: CGFloat? = nil) {
-        let types: [NSEvent.EventType] = to == nil ? [.leftMouseDown, .leftMouseUp]
-            : [.leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseUp]
-        for (i, type) in types.enumerated() {
-            let y = from + ((to ?? from) - from) * CGFloat(i) / CGFloat(types.count - 1)
-            let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: view.bounds.height - y),
-                                           modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + Double(i) * 0.02,
-                                           windowNumber: window.windowNumber, context: nil,
-                                           eventNumber: i + 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-            NSApp.postEvent(event, atStart: false)
-        }
-        while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
-                                          until: .distantPast, inMode: .default, dequeue: true) {
-            if event.window == window { window.sendEvent(event) }
-        }
+        sendPointer(window, x: x, from: from, to: to)
         wait(0.46)
     }
     pointer(x: 34, from: 18)
@@ -223,4 +209,23 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     escape()
     precondition(!model.open)
     print("PASS real NSPanel, synthetic notched and floating layouts, filtering and new-round receipts")
+}
+
+// App-local events exercise the SwiftUI button and its competing drag gesture.
+@MainActor
+func sendPointer(_ window: NSWindow, x: CGFloat, from: CGFloat, to: CGFloat? = nil) {
+    let types: [NSEvent.EventType] = to == nil ? [.leftMouseDown, .leftMouseUp]
+        : [.leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseUp]
+    for (i, type) in types.enumerated() {
+        let y = from + ((to ?? from) - from) * CGFloat(i) / CGFloat(types.count - 1)
+        let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: window.frame.height - y),
+                                       modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + Double(i) * 0.02,
+                                       windowNumber: window.windowNumber, context: nil,
+                                       eventNumber: i + 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+        NSApp.postEvent(event, atStart: false)
+    }
+    while let event = NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+                                      until: .distantPast, inMode: .default, dequeue: true) {
+        if event.window == window { window.sendEvent(event) }
+    }
 }

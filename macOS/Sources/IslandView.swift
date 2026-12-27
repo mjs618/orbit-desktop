@@ -72,9 +72,12 @@ struct IslandView: View {
                         .allowsHitTesting(model.open)
                         .accessibilityHidden(!model.open)
                 } else if model.stage == .peek {
-                    shortcuts
-                        .frame(width: min(layout.rect(.peek).width, max(340, size.width)), height: 46)
-                        .opacity(Double(progress)).offset(y: layout.barHeight)
+                    Group {
+                        if let notice = model.notice { banner(notice) }
+                        else { shortcuts }
+                    }
+                    .frame(width: min(layout.rect(.peek).width, max(340, size.width)), height: 46)
+                    .opacity(Double(progress)).offset(y: layout.barHeight + 5 * (1 - progress))
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -130,7 +133,8 @@ struct IslandView: View {
         let wing = max(0, (width - model.layout.gap) / 2)
         let label = model.layout.attached ? min(1, max(0, (wing - 67) / 21)) : 1
         return Button {
-            if model.open { model.close() } else { model.show() }
+            if model.notice != nil { model.revealNotice() }
+            else if model.open { model.close() } else { model.show() }
         } label: {
             HStack(spacing: 0) {
                 HStack(spacing: 5 * label) {
@@ -145,6 +149,8 @@ struct IslandView: View {
                 HStack(spacing: 4) {
                     if model.dropping {
                         Image(systemName: "tray.and.arrow.down.fill")
+                    } else if model.notice != nil {
+                        Image(systemName: "bell.badge.fill")
                     } else if model.clock.finished {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.mint)
                     } else if model.clock.active {
@@ -174,11 +180,52 @@ struct IslandView: View {
             .contentShape(Rectangle())
         }
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global).onEnded {
-            if $0.translation.height > 16 { model.show() }
+            if $0.translation.height > 16 {
+                if model.notice != nil { model.revealNotice() } else { model.show() }
+            }
             else if $0.translation.height < -16 { model.close() }
         })
         .accessibilityLabel(model.open ? "收起 Orbit" : "展开 Orbit")
         .accessibilityValue(model.clock.active ? model.countdown : "\(model.unread.count) 个新结果，暂存 \(shelf.files.count) 项")
+    }
+
+    private func banner(_ kind: OrbitModel.Notice) -> some View {
+        let focus = kind == .focus
+        let accent = focus ? Color.mint : sky
+        let title = focus ? "专注结束，休息一下" :
+            kind == .sample ? "提醒测试 · 点击查看会话" : "\(model.unread.count) 条新结果"
+        return HStack(spacing: 10) {
+            Button { model.revealNotice() } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().stroke(accent.opacity(0.25), lineWidth: 2)
+                        if !reduceMotion, let end = model.expires {
+                            TimelineView(.periodic(from: .now, by: 0.08)) { context in
+                                Circle().trim(from: 0, to: max(0, min(1, end.timeIntervalSince(context.date) / 5)))
+                                    .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                            }
+                        }
+                        Image(systemName: focus ? "checkmark" : "bubble.left.fill")
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(accent)
+                    }.frame(width: 27, height: 27).accessibilityHidden(true)
+                    Text(title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(focus ? "专注" : "查看").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.black).frame(width: 58, height: 28).background(accent, in: Capsule())
+                }.contentShape(Rectangle())
+            }
+            if kind == .results && model.unread.count == 1 {
+                Button { model.revealNotice(inClient: true) } label: {
+                    Image(systemName: "arrow.up.right").foregroundStyle(sky)
+                        .frame(width: 28, height: 28).background(sky.opacity(0.14), in: Circle())
+                }.accessibilityLabel("在 Codex 中打开").help("在 Codex 中打开")
+            }
+            Button { model.cancelPeek() } label: {
+                Image(systemName: "xmark").foregroundStyle(dim).frame(width: 24, height: 28)
+            }.accessibilityLabel("收起提醒，保留未读")
+        }
+        .padding(.leading, 20).padding(.trailing, 14)
     }
 
     private var shortcuts: some View {
@@ -311,7 +358,10 @@ struct IslandView: View {
                     board.clearContents()
                     model.tell(board.setString(item.reply ?? "", forType: .string) ? "已复制回复" : "复制失败")
                 }.foregroundStyle(sky)
-                Button { model.visit(item) } label: { Image(systemName: "arrow.up.forward.app") }
+                Button { model.visit(item) } label: {
+                    if model.opening == item.id { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.up.forward.app") }
+                }.disabled(model.opening != nil)
                     .help("在 Codex 中打开").accessibilityLabel("在 Codex 中打开")
             }
             ScrollView {
