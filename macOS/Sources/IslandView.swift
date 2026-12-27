@@ -41,8 +41,6 @@ private struct Planet: View {
 struct IslandView: View {
     @ObservedObject var model: OrbitModel
     @ObservedObject var shelf: FileShelf
-    @State private var dropping = false
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabs
 
@@ -65,17 +63,17 @@ struct IslandView: View {
                 } else if model.open || (model.stage == .compact && depth > 56) {
                     let full = layout.rect(.expanded)
                     let reveal = max(0, min(1, (depth - 56) / 235))
+                    // Keep scroll-view text on the native pixel grid throughout a resize.
                     workspace
-                        .frame(width: full.width, height: full.height - layout.barHeight, alignment: .top)
-                        .scaleEffect(min(1, size.width / full.width), anchor: .top)
+                        .frame(width: min(full.width, max(394, size.width)),
+                               height: full.height - layout.barHeight, alignment: .top)
                         .opacity(Double(reveal))
                         .offset(y: layout.barHeight + 6 * (1 - reveal))
                         .allowsHitTesting(model.open)
                         .accessibilityHidden(!model.open)
                 } else if model.stage == .peek {
                     shortcuts
-                        .frame(width: layout.rect(.peek).width, height: 46)
-                        .scaleEffect(min(1, size.width / layout.rect(.peek).width), anchor: .top)
+                        .frame(width: min(layout.rect(.peek).width, max(340, size.width)), height: 46)
                         .opacity(Double(progress)).offset(y: layout.barHeight)
                 }
             }
@@ -191,7 +189,7 @@ struct IslandView: View {
                     if kind == .sessions { model.onlyUnread = !model.unread.isEmpty }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: kind.icon).foregroundStyle(sky)
+                        Image(systemName: kind.icon).renderingMode(.template).foregroundStyle(sky)
                         switch kind {
                         case .sessions: Text(model.unread.isEmpty ? "会话" : "新结果 \(model.unread.count)")
                         case .files: Text(shelf.files.isEmpty ? "暂存" : "暂存 \(shelf.files.count)")

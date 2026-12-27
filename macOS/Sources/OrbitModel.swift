@@ -8,7 +8,7 @@ enum SectionTab: String, CaseIterable {
         switch self {
         case .sessions: return "bubble.left.and.bubble.right"
         case .files: return "tray"
-        case .focus: return "timer"
+        case .focus: return "clock"
         }
     }
 }
