@@ -141,6 +141,11 @@ final class OrbitModel: ObservableObject {
         filtered.filter { unread[$0.id] == $0.date && $0.reply != nil }
     }
 
+    func isDue(_ id: UUID) -> Bool {
+        guard !reminders.isEmpty, let stamp = unread[id] else { return false }
+        return reminders[Self.digest(id.uuidString)]?.stamp == stamp
+    }
+
     func readNext() {
         guard reading != nil, let next = unreadReplies.first else { return }
         preview(next)
@@ -157,14 +162,16 @@ final class OrbitModel: ObservableObject {
     }
 
     func tick(at date: Date) {
+        // Reserve the banner for focus first so reminders due on the same tick stay queued.
+        if clock.deadline != nil {
+            now = date
+            if clock.seconds(at: date) == 0 {
+                clock.update(at: date)
+                present(.focus)
+            }
+        }
         if later.values.contains(where: { $0 <= date }) {
             apply(sessions, since: lastBaseline, at: date)
-        }
-        guard clock.deadline != nil else { return }
-        now = date
-        if clock.seconds(at: date) == 0 {
-            clock.update(at: date)
-            present(.focus)
         }
     }
 

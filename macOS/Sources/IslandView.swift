@@ -276,9 +276,12 @@ struct IslandView: View {
         let focus = kind == .focus
         let saved = kind == .snoozed
         let snapshot = model.unread
+        let due = snapshot.keys.filter { model.isDue($0) }.count
+        let summary = due == 0 ? "\(snapshot.count) 条新结果" :
+            due == snapshot.count ? "\(due) 条提醒到期" : "\(snapshot.count) 条待查看"
         let accent = focus ? Color.mint : sky
         let title = saved ? "10 分钟后提醒" : focus ? "专注结束，休息一下" :
-            kind == .sample ? "提醒测试 · 点击查看会话" : "\(snapshot.count) 条新结果"
+            kind == .sample ? "提醒测试 · 点击查看会话" : summary
         return HStack(spacing: 10) {
             Button { model.revealNotice() } label: {
                 HStack(spacing: 10) {
@@ -298,7 +301,7 @@ struct IslandView: View {
                     Label("10 分", systemImage: "clock").font(.system(size: 12, weight: .medium))
                         .foregroundStyle(sky).frame(width: 66, height: 28)
                         .background(sky.opacity(0.12), in: Capsule()).contentShape(Capsule())
-                }.help("10 分钟后提醒全部新结果").accessibilityLabel("10 分钟后提醒全部新结果")
+                }.help("10 分钟后提醒全部未读").accessibilityLabel("10 分钟后提醒全部未读")
             }
             if kind == .results && model.unread.count == 1 && model.opening == nil,
                let item = model.sessions.first(where: { model.unread[$0.id] == $0.date }) {
@@ -432,6 +435,7 @@ struct IslandView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(hits) { item in
                             SessionRow(item: item, fresh: model.unread[item.id] == item.date,
+                                       due: model.isDue(item.id),
                                        deadline: model.later[item.id], cancel: { model.remind(item, minutes: nil) },
                                        opening: model.opening == item.id,
                                        primary: { model.preview(item) }, open: { model.visit(item) })
@@ -539,6 +543,7 @@ struct IslandView: View {
 private struct SessionRow: View {
     let item: OrbitSession
     let fresh: Bool
+    let due: Bool
     let deadline: Date?
     let cancel: () -> Void
     let opening: Bool
@@ -556,7 +561,7 @@ private struct SessionRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                         HStack(spacing: 6) {
-                            Text(fresh ? "新结果" : item.state == .running ? "本轮已启动" : item.state == .stopped ? "已中断" :
+                            Text(due ? "提醒到期" : fresh ? "新结果" : item.state == .running ? "本轮已启动" : item.state == .stopped ? "已中断" :
                                     item.state == .completed ? "本轮结束" : "近期更新").foregroundStyle(fresh ? sky : dim)
                             Text("·").foregroundStyle(dim)
                             Text(item.project).lineLimit(1).foregroundStyle(dim)
