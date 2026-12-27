@@ -73,7 +73,8 @@ struct IslandView: View {
                         .accessibilityHidden(!model.open)
                 } else if model.stage == .peek {
                     Group {
-                        if let notice = model.notice { banner(notice) }
+                        if model.notice == .handoff { handoff }
+                        else if let notice = model.notice { banner(notice) }
                         else { shortcuts }
                     }
                     .frame(width: min(layout.rect(.peek).width, max(340, size.width)), height: 46)
@@ -86,7 +87,11 @@ struct IslandView: View {
                                startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .bottom) {
-                if !model.message.isEmpty && model.open {
+                if model.open && model.opening != nil && !model.dropping {
+                    handoff
+                        .frame(width: 340, height: 44)
+                        .background(Color(white: 0.10), in: Capsule()).padding(.bottom, 9)
+                } else if !model.message.isEmpty && model.open {
                     Text(model.message).font(.system(size: 12, weight: .medium)).padding(.horizontal, 14)
                         .padding(.vertical, 8).background(Color(white: 0.18), in: Capsule()).padding(.bottom, 9)
                         .allowsHitTesting(false)
@@ -149,6 +154,8 @@ struct IslandView: View {
                 HStack(spacing: 4) {
                     if model.dropping {
                         Image(systemName: "tray.and.arrow.down.fill")
+                    } else if model.opening != nil {
+                        Image(systemName: "arrow.up.forward.app.fill")
                     } else if model.notice != nil {
                         Image(systemName: "bell.badge.fill")
                     } else if model.clock.finished {
@@ -189,6 +196,49 @@ struct IslandView: View {
         .accessibilityValue(model.clock.active ? model.countdown : "\(model.unread.count) 个新结果，暂存 \(shelf.files.count) 项")
     }
 
+    private var handoff: some View {
+        let step = model.phase
+        return HStack(spacing: 10) {
+            ZStack {
+                switch step {
+                case .sent:
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 23)).foregroundStyle(.mint)
+                case .failed:
+                    Image(systemName: "exclamationmark.circle").font(.system(size: 22)).foregroundStyle(.orange)
+                default:
+                    Circle().stroke(sky.opacity(0.22), lineWidth: 2)
+                    if !reduceMotion {
+                        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+                            Circle().trim(from: 0, to: 0.30)
+                                .stroke(sky, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                .rotationEffect(.degrees(turn * 360))
+                        }
+                    }
+                    Image(systemName: step == .checking ? "shield" : "arrow.up.right")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(sky)
+                }
+            }.frame(width: 26, height: 26).accessibilityHidden(true)
+            Text(step.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                .id(step.title).transition(.opacity)
+            Spacer(minLength: 0)
+            if case .failed = step {
+                Button("重试") { model.retryHandoff() }
+                    .foregroundStyle(.black).frame(width: 58, height: 28).background(sky, in: Capsule())
+                Button { model.cancelPeek() } label: {
+                    Image(systemName: "xmark").frame(width: 24, height: 28)
+                }.foregroundStyle(dim).accessibilityLabel("收起提醒，保留未读")
+            } else if step == .checking || step == .launching {
+                Button("取消") { model.cancelHandoff() }
+                    .foregroundStyle(sky).frame(width: 58, height: 28).background(sky.opacity(0.12), in: Capsule())
+                    .accessibilityLabel("取消跳转，保留未读")
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.leading, 20).padding(.trailing, 14)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: step)
+    }
+
     private func banner(_ kind: OrbitModel.Notice) -> some View {
         let focus = kind == .focus
         let accent = focus ? Color.mint : sky
@@ -215,7 +265,7 @@ struct IslandView: View {
                         .foregroundStyle(.black).frame(width: 58, height: 28).background(accent, in: Capsule())
                 }.contentShape(Rectangle())
             }
-            if kind == .results && model.unread.count == 1 {
+            if kind == .results && model.unread.count == 1 && model.opening == nil {
                 Button { model.revealNotice(inClient: true) } label: {
                     Image(systemName: "arrow.up.right").foregroundStyle(sky)
                         .frame(width: 28, height: 28).background(sky.opacity(0.14), in: Circle())

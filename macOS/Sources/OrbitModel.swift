@@ -48,7 +48,7 @@ struct FocusClock {
 
 @MainActor
 final class OrbitModel: ObservableObject {
-    enum Notice { case results, focus, sample }
+    enum Notice { case results, focus, sample, handoff }
     @Published private(set) var notice: Notice?
     @Published private(set) var expires: Date?
     private var timeout: Task<Void, Never>?
@@ -76,6 +76,10 @@ final class OrbitModel: ObservableObject {
     @Published var missing = false
     @Published var refreshing = false
     @Published private(set) var opening: UUID?
+    @Published private(set) var phase = ThreadLink.Phase.checking
+    private var retryID: UUID?
+    private var linkTask: Task<Void, Never>?
+    var openThread: @MainActor (UUID, URL, (ThreadLink.Phase) -> Void) async -> ThreadLink.Phase = ThreadLink.open
     private var navigation = 0
     @Published var unread: [UUID: Date] = [:]
     @Published var message = ""
@@ -133,7 +137,7 @@ final class OrbitModel: ObservableObject {
             return
         }
         // Don't replace shortcut buttons under a user's pointer.
-        guard stage == .compact || notice != nil else { return }
+        guard notice != .handoff, stage == .compact || notice != nil else { return }
         if notice == .focus && kind == .results { return }
         let held = notice != nil && expires == nil
         notice = kind
@@ -141,11 +145,11 @@ final class OrbitModel: ObservableObject {
         if !held { expireNotice() }
     }
 
-    private func expireNotice() {
+    private func expireNotice(after seconds: Int = 5) {
         timeout?.cancel()
-        expires = Date().addingTimeInterval(5)
+        expires = Date().addingTimeInterval(Double(seconds))
         timeout = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { self?.cancelPeek() }
         }
     }
@@ -153,18 +157,26 @@ final class OrbitModel: ObservableObject {
     private func clearNotice() {
         timeout?.cancel()
         expires = nil
+        retryID = nil
         notice = nil
     }
 
     func revealNotice(inClient: Bool = false) {
         guard let kind = notice else { return }
+        if inClient, kind == .results, unread.count == 1,
+           let item = sessions.first(where: { unread[$0.id] == $0.date }) {
+            guard opening == nil else { return }
+            clearNotice()
+            notice = .handoff
+            visit(item)
+            return
+        }
         if kind == .focus { show(.focus); return }
         show(.sessions)
         guard kind == .results else { return }
         onlyUnread = !unread.isEmpty
         guard onlyUnread, unread.count == 1, let item = filtered.first else { return }
-        if inClient { visit(item) }
-        else if item.reply != nil { preview(item) }
+        if item.reply != nil { preview(item) }
     }
 
     private func move(to target: IslandStage) {
@@ -177,6 +189,7 @@ final class OrbitModel: ObservableObject {
     func hover(_ inside: Bool) {
         hoverDelay?.cancel()
         if notice != nil {
+            if notice == .handoff && (opening != nil || phase == .sent) { return }
             if inside { timeout?.cancel(); expires = nil }
             else { expireNotice() }
             return
@@ -290,21 +303,45 @@ final class OrbitModel: ObservableObject {
         acknowledge(item)
     }
 
+    func retryHandoff() {
+        guard notice == .handoff, let retryID,
+              let item = sessions.first(where: { $0.id == retryID }) else { cancelPeek(); return }
+        timeout?.cancel()
+        expires = nil
+        visit(item)
+    }
+
+    func cancelHandoff() {
+        guard opening != nil && phase != .sending else { return }
+        linkTask?.cancel()
+        linkTask = nil
+        opening = nil
+        if notice == .handoff { cancelPeek() }
+    }
+
     func visit(_ item: OrbitSession) {
         guard opening == nil else { tell("正在打开会话，请稍候"); return }
         let page = navigation
         let detail = reading
+        phase = .checking
         opening = item.id
-        Task {
-            let sent = await ThreadLink.open(item.id, home: reader.home)
+        linkTask = Task {
+            let result = await openThread(item.id, reader.home) { step in
+                if !Task.isCancelled { self.phase = step }
+            }
+            guard !Task.isCancelled else { return }
+            linkTask = nil
             opening = nil
-            let unchanged = navigation == page && reading == detail && !dropping
-            guard sent else {
-                if unchanged { tell("未能打开会话，请检查官方 Codex 客户端") }
+            phase = result
+            if result == .sent { acknowledge(item) }
+            if notice == .handoff {
+                retryID = result == .sent ? nil : item.id
+                expireNotice(after: result == .sent ? 1 : 5)
                 return
             }
-            acknowledge(item)
-            if unchanged && !pinned && unread[item.id] == nil { close() }
+            guard navigation == page, reading == detail, !dropping, open else { return }
+            if result != .sent { tell(result.title) }
+            else if !pinned && unread[item.id] == nil { close() }
         }
     }
 

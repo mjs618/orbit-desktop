@@ -130,7 +130,9 @@ enabled = false
         and row["payload"].get("last_agent_message") == MARK for row in rows
     ):
         raise RuntimeError()
-    (root / "session.id").write_text(key, encoding="ascii")
+    receipt = root / "session.pending"
+    receipt.write_text(key, encoding="ascii")
+    receipt.replace(root / "session.id")
 
 
 if __name__ == "__main__":

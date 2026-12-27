@@ -20,15 +20,16 @@ echo "$checksum  $lab/cli.tar.gz" | shasum -a 256 -c - >/dev/null
 tar -xzf "$lab/cli.tar.gz" -C "$lab"
 cli="$lab/$name"
 "$cli" --version
-python3 -B Tests/SessionFixture.py "$cli" "$lab/standalone"
 curl --proto '=https' --proto-redir '=https' -fsSL --max-time 180 --retry 1 \
     "https://persistent.oaistatic.com/codex-app-prod/$image" -o "$lab/installer.dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$lab/disk" "$lab/installer.dmg" >/dev/null
 trap 'hdiutil detach "$lab/disk" -quiet' EXIT
 apps=("$lab/disk/"*.app)
-app="$RUNNER_TEMP/Codex.app"
+app="/Applications/Codex.app"
 [[ ! -e "$app" ]]
 ditto "${apps[0]}" "$app"
+hdiutil detach "$lab/disk" -quiet
+trap - EXIT
 codesign --verify -R='identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"' "$app"
 echo "PASS official desktop code signature"
 /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist" || true

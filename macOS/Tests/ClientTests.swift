@@ -1,10 +1,11 @@
 import AppKit
+import Combine
 import CoreServices
 import ApplicationServices
 
 @MainActor
 func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
-    precondition(ThreadLink.trusted(app) && !ThreadLink.trusted(root))
+    precondition(!ThreadLink.trusted(root))
     precondition(LSRegisterURL(app as CFURL, true) == noErr)
     let home = root.appendingPathComponent("codex")
     func until(_ seconds: Double, _ done: () -> Bool) -> Bool {
@@ -35,8 +36,13 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
     let receipt = root.appendingPathComponent("session.id")
     precondition(until(35) { FileManager.default.fileExists(atPath: receipt.path) }, "No verified CLI receipt")
     let id = try String(contentsOf: receipt, encoding: .ascii)
-    let items = try SessionReader(home: home).read()
-    precondition(items.count == 1 && items[0].id.uuidString.lowercased() == id)
+    precondition(UUID(uuidString: id) != nil, "Incomplete CLI receipt")
+    var items = [OrbitSession]()
+    let reader = SessionReader(home: home)
+    precondition(until(5) {
+        items = (try? reader.read()) ?? []
+        return items.count == 1 && items[0].id.uuidString.lowercased() == id
+    }, "Resolved session and CLI receipt must agree")
     let item = items[0]
     precondition(item.title == "Orbit Fixture" && item.reply == "ORBIT_LOCAL_SESSION_730")
     precondition(ThreadLink.url(for: item.id)?.absoluteString == "codex://threads/" + id)
@@ -53,12 +59,23 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
     print("INFO registered \(registered != nil), selected isolated copy \(registered?.resolvingSymlinksInPath().path == expected)")
     precondition(clients().isEmpty && !panel.isKeyWindow && model.notice == .results)
     print("PASS no Codex process before native notice click")
+    var phases = [ThreadLink.Phase]()
+    let observation = model.$phase.removeDuplicates().sink { phase in
+        precondition(!panel.isKeyWindow && !model.open)
+        if phase == .sending {
+            precondition(clients().count == 1 && clients().first?.isFinishedLaunching == true)
+            precondition(model.unread[item.id] == item.date)
+        }
+        phases.append(phase)
+    }
     let start = ProcessInfo.processInfo.systemUptime
     sendPointer(panel, x: panel.frame.width - 62, from: layout.barHeight + 23)
-    precondition(until(2) { model.opening == item.id || !model.message.isEmpty || model.unread.isEmpty },
+    precondition(until(2) { model.opening == item.id || model.notice == .handoff },
                  "Notice click missed its target")
     precondition(until(120) { model.opening == nil }, "Cold start timed out")
-    print("INFO handoff pending \(model.opening != nil), unread \(model.unread.count), open \(model.open), feedback \(!model.message.isEmpty)")
+    observation.cancel()
+    print("INFO desktop stages \(phases.map(\.title))")
+    precondition(phases == [.checking, .launching, .sending, .sent], "Expected cold launch before one dispatch")
     precondition(model.opening == nil && model.unread.isEmpty && !model.open, "Official desktop dispatch failed")
     guard clients().count == 1, let client = clients().first,
           client.bundleURL?.resolvingSymlinksInPath().path == expected, client.isFinishedLaunching
@@ -66,9 +83,13 @@ func runClientTests(_ layout: IslandLayout, root: URL, app: URL) throws {
     defer { client.terminate() }
     print("PASS cold handoff to the signed desktop in \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
     defer {
+        precondition(until(3) { model.stage == .compact })
         model.show(.sessions)
+        let warmStart = ProcessInfo.processInfo.systemUptime
         model.visit(item)
         precondition(until(90) { model.opening == nil } && !model.open && model.message.isEmpty)
+        precondition(model.phase == .sent)
+        print("INFO warm dispatch in \(Int((ProcessInfo.processInfo.systemUptime - warmStart) * 1000)) ms")
         precondition(!client.isTerminated && clients().map(\.processIdentifier) == [client.processIdentifier])
         print("PASS native session handoff to the verified running OpenAI desktop process")
     }

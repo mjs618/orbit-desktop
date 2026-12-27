@@ -9,8 +9,12 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: macos-15-intel
-    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,6 +28,7 @@ jobs:
       - name: Build, verify and launch the universal app
         run: bash macOS/build.sh
       - name: Save the signed bundle and synthetic previews
+        if: matrix.os == 'macos-15'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Orbit-Mac
@@ -33,3 +38,4 @@ jobs:
             macOS/build/preview-*.png
             macOS/build/preview-motion.gif
             macOS/build/preview-notices.gif
+            macOS/build/preview-handoff.gif

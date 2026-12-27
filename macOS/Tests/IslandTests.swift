@@ -291,8 +291,84 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     refresh([invalid])
     model.revealNotice(inClient: true)
     wait(0.55)
+    precondition(model.notice == .handoff && model.opening == nil && !model.open && !window.isKeyWindow)
+    precondition(model.phase == .failed("会话链接无效") && model.unread.count == 1)
+    model.cancelPeek()
+    model.show(.sessions)
+    model.visit(invalid)
+    wait(0.35)
     precondition(model.open && model.opening == nil && !model.message.isEmpty && model.unread.count == 1)
+    model.close()
+    wait(0.35)
     print("PASS invalid handoff retains unread and panel")
+
+    // Use a controlled clock for interaction checks. ClientTests runs the actual desktop separately.
+    reel = MotionPreview()
+    let request = completed("只在用户查看时出现")
+    refresh([request])
+    try replay(from: .compact, hold: 0.70)
+    var attempts = 0
+    var finish = false
+    model.openThread = { key, _, update in
+        precondition(key == request.id)
+        attempts += 1
+        update(.launching)
+        while !finish && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        if attempts == 1 { return .failed("Codex 启动超时") }
+        guard !Task.isCancelled else { return .failed("已取消") }
+        update(.sending)
+        try? await Task.sleep(for: .milliseconds(260))
+        return .sent
+    }
+    func waitForLaunch() {
+        wait(0.25)
+        precondition(model.notice == .handoff && model.phase == .launching && model.opening == request.id)
+        precondition(!model.open && !window.isKeyWindow && !window.canBecomeKey && model.unread.count == 1)
+    }
+    sendPointer(window, x: window.frame.width - 62, from: attached.barHeight + 23)
+    waitForLaunch()
+    try capture("launch")
+    model.visit(request)
+    precondition(attempts == 1)
+    for _ in 0..<18 {
+        wait(0.05)
+        try reel.append(view, delay: 0.05)
+    }
+    finish = true
+    wait(0.30)
+    precondition(model.phase == .failed("Codex 启动超时") && model.unread.count == 1)
+    try capture("retry")
+    try reel.append(view, delay: 1.05)
+    finish = false
+    sendPointer(window, x: window.frame.width - 77, from: attached.barHeight + 23)
+    waitForLaunch()
+    precondition(attempts == 2)
+    for _ in 0..<16 {
+        wait(0.05)
+        try reel.append(view, delay: 0.05)
+    }
+    finish = true
+    for _ in 0..<12 {
+        wait(0.045)
+        try reel.append(view, delay: 0.05)
+    }
+    precondition(model.unread.isEmpty && model.phase == .sent && !model.open)
+    try reel.append(view, delay: 0.65)
+    wait(1.10)
+    precondition(model.stage == .compact)
+    try replay(from: .peek, hold: 0.55)
+    try reel.save("handoff")
+    finish = false
+    let again = completed("下一轮", request.id)
+    refresh([again])
+    wait(0.42)
+    model.revealNotice(inClient: true)
+    waitForLaunch()
+    sendPointer(window, x: window.frame.width - 42, from: attached.barHeight + 23)
+    wait(0.36)
+    precondition(model.stage == .compact && model.opening == nil && model.unread[request.id] == again.date)
+    precondition(attempts == 3)
+    print("PASS private handoff, single flight, retry, cancellation and non-key return")
 }
 
 // App-local events exercise the SwiftUI button and its competing drag gesture.
