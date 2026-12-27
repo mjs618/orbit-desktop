@@ -25,3 +25,10 @@
 !/docs/snooze.png
 # The drag-and-drop probe can create a local Markdown file.
 Orbit-Drop*.md
+!/macOS/Sources/*.swift
+!/macOS/Tests/*.swift
+!/macOS/README.md
+!/macOS/Info.plist
+!/macOS/build.sh
+!/macOS/test.sh
+!/.github/workflows/macos.yml

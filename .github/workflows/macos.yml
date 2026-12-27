@@ -1,0 +1,19 @@
+name: Orbit for macOS
+on:
+  push:
+    branches: [feature/macos-island]
+    paths:
+      - 'macOS/**'
+      - '.github/workflows/macos.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Native checks with synthetic data
+        run: bash macOS/test.sh
