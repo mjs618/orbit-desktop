@@ -71,14 +71,16 @@ final class OrbitModel: ObservableObject {
     @Published var reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     @Published var layout: IslandLayout
     @Published private(set) var tab = SectionTab.sessions
-    @Published var query = ""
-    @Published var onlyUnread = false
-    @Published var onlyLater = false
+    @Published var query = "" { didSet { if oldValue != query { resetListActions() } } }
+    @Published var onlyUnread = false { didSet { if oldValue != onlyUnread { resetListActions() } } }
+    @Published var onlyLater = false { didSet { if oldValue != onlyLater { resetListActions() } } }
+    @Published var onlyFavorites = false { didSet { if oldValue != onlyFavorites { resetListActions() } } }
+    @Published private(set) var favorites = Set<UUID>()
     @Published private(set) var later = [UUID: Date]()
     @Published var changingDelay: OrbitSession?
     @Published var reading: OrbitSession? {
         didSet {
-            changingDelay = nil
+            resetListActions()
             if reading == nil { back.removeAll(); forward.removeAll() }
         }
     }
@@ -115,6 +117,13 @@ final class OrbitModel: ObservableObject {
     private let storeKey: String
     private var reminders = [String: Reminder]()
     private var undoBatch = [String: (scheduled: Reminder, previous: Reminder?)]()
+    private struct Inbox: Codable, Equatable {
+        var unread = [String: Date]()
+        var favorites = [String: Date]()
+    }
+    private var inbox = Inbox()
+    private var inboxKey: String { storeKey + ".inbox" }
+    @Published private var readUndo = [UUID: (stamp: Date, reminder: Reminder?)]()
 
     private static func digest(_ value: String) -> String {
         Data(SHA256.hash(data: Data(value.utf8))).base64EncodedString()
@@ -126,6 +135,12 @@ final class OrbitModel: ObservableObject {
         else if let data = try? PropertyListEncoder().encode(reminders) { defaults.set(data, forKey: storeKey) }
     }
 
+    private func saveInbox() {
+        guard let defaults else { return }
+        if inbox == Inbox() { defaults.removeObject(forKey: inboxKey) }
+        else if let data = try? PropertyListEncoder().encode(inbox) { defaults.set(data, forKey: inboxKey) }
+    }
+
     init(layout: IslandLayout, home: URL, defaults: UserDefaults? = nil) {
         self.layout = layout
         reader = SessionReader(home: home)
@@ -135,12 +150,34 @@ final class OrbitModel: ObservableObject {
            let saved = try? PropertyListDecoder().decode([String: Reminder].self, from: data) {
             reminders = saved
         }
+        if let data = defaults?.data(forKey: inboxKey),
+           let saved = try? PropertyListDecoder().decode(Inbox.self, from: data) {
+            inbox = saved
+        }
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        guard let item = sessions.first(where: { $0.id == id }) else { return }
+        let key = Self.digest(id.uuidString)
+        if favorites.remove(id) == nil {
+            favorites.insert(id)
+            inbox.favorites[key] = item.date
+        } else {
+            inbox.favorites.removeValue(forKey: key)
+        }
+        saveInbox()
+    }
+
+    private func resetListActions() {
+        if !readUndo.isEmpty { readUndo.removeAll() }
+        if changingDelay != nil { changingDelay = nil }
     }
 
     var filtered: [OrbitSession] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         let hits = sessions.filter { item in
             (!onlyUnread || unread[item.id] == item.date) &&
+                (!onlyFavorites || favorites.contains(item.id)) &&
                 (!onlyLater || later[item.id] != nil) &&
                 terms.allSatisfy { (item.title + " " + item.project).localizedCaseInsensitiveContains(String($0)) }
         }
@@ -327,6 +364,7 @@ final class OrbitModel: ObservableObject {
         query = ""
         onlyUnread = false
         onlyLater = false
+        onlyFavorites = false
         reading = nil
         message = ""
     }
@@ -337,6 +375,7 @@ final class OrbitModel: ObservableObject {
         else if tab == .sessions && !query.isEmpty { query = "" }
         else if tab == .sessions && onlyUnread { onlyUnread = false }
         else if tab == .sessions && onlyLater { onlyLater = false }
+        else if tab == .sessions && onlyFavorites { onlyFavorites = false }
         else { close() }
     }
 
@@ -395,6 +434,7 @@ final class OrbitModel: ObservableObject {
             return
         }
         let key = Self.digest(item.id.uuidString)
+        readUndo.removeValue(forKey: item.id)
         reminders[key] = minutes.map { Reminder(stamp: item.date, deadline: date.addingTimeInterval(Double($0) * 60)) }
         saveReminders()
         apply(sessions, since: lastBaseline, at: date)
@@ -406,29 +446,48 @@ final class OrbitModel: ObservableObject {
         let items = result ?? []
         var next = [UUID: Date]()
         var pending = [UUID: Date]()
+        var starred = Set<UUID>()
+        let previous = inbox
+        let cutoff = date.addingTimeInterval(-7 * 86400)
+        inbox.unread = inbox.unread.filter { $0.value > cutoff }
+        inbox.favorites = inbox.favorites.filter { $0.value > cutoff }
         let before = reminders.count
-        reminders = reminders.filter { $0.value.deadline > date.addingTimeInterval(-7 * 86400) }
+        reminders = reminders.filter { $0.value.deadline > cutoff }
         for item in items {
-            if !reminders.isEmpty {
-                let key = Self.digest(item.id.uuidString)
-                if let saved = reminders[key] {
-                    if item.state != .updated && item.date > saved.stamp { reminders.removeValue(forKey: key) }
-                    else if item.state == .completed && item.date == saved.stamp {
-                        if saved.deadline > date { pending[item.id] = saved.deadline }
-                        else { next[item.id] = item.date }
-                        continue
-                    }
+            let key = Self.digest(item.id.uuidString)
+            if let stamp = inbox.favorites[key] {
+                starred.insert(item.id)
+                inbox.favorites[key] = max(stamp, item.date)
+            }
+            if let stamp = inbox.unread[key], item.date > stamp, item.state != .updated {
+                inbox.unread.removeValue(forKey: key)
+            }
+            if let saved = reminders[key] {
+                if item.state != .updated && item.date > saved.stamp { reminders.removeValue(forKey: key) }
+                else if item.state == .completed && item.date == saved.stamp {
+                    if saved.deadline > date { pending[item.id] = saved.deadline }
+                    else { next[item.id] = item.date }
+                    continue
                 }
             }
-            if item.state == .completed && item.date > (readThrough[item.id] ?? since) {
+            if item.state == .completed && (inbox.unread[key] == item.date || item.date > (readThrough[item.id] ?? since)) {
+                if item.date <= since { announced[item.id] = item.date }
                 next[item.id] = item.date
+                inbox.unread[key] = item.date
             }
         }
         if before != reminders.count { saveReminders() }
+        if previous != inbox { saveInbox() }
+        if favorites != starred { favorites = starred }
+        if result != nil && !readUndo.isEmpty {
+            readUndo = readUndo.filter { id, receipt in
+                items.contains { $0.id == id && $0.date == receipt.stamp && $0.state == .completed }
+            }
+        }
         if later != pending { later = pending }
         if result != nil && pending.isEmpty { onlyLater = false }
         if unread != next { unread = next }
-        if result != nil && next.isEmpty { onlyUnread = false }
+        if result != nil && next.isEmpty && readUndo.isEmpty { onlyUnread = false }
         if sessions != items {
             sessions = items
             back = back.filter { reply(at: $0) != nil }
@@ -458,17 +517,66 @@ final class OrbitModel: ObservableObject {
         if fresh { present(.results) }
     }
 
-    func acknowledge(_ item: OrbitSession) {
-        if unread[item.id] == item.date {
-            let key = Self.digest(item.id.uuidString)
-            if reminders[key]?.stamp == item.date {
-                reminders.removeValue(forKey: key)
-                saveReminders()
-            }
-            readThrough[item.id] = item.date
-            unread.removeValue(forKey: item.id)
-            if unread.isEmpty { onlyUnread = false }
+    var visibleUnread: [UUID: Date] {
+        var result = [UUID: Date]()
+        for item in filtered where unread[item.id] == item.date { result[item.id] = item.date }
+        return result
+    }
+
+    var undoCount: Int { readUndo.count }
+
+    func markVisibleRead(_ snapshot: [UUID: Date]) {
+        guard open, tab == .sessions, reading == nil, opening == nil, !snapshot.isEmpty,
+              readUndo.isEmpty, visibleUnread == snapshot else { return }
+        changingDelay = nil
+        readUndo = Dictionary(uniqueKeysWithValues: snapshot.map { id, stamp in
+            (id, (stamp, reminders[Self.digest(id.uuidString)]))
+        })
+        markRead(snapshot)
+    }
+
+    func dismissReadUndo() {
+        readUndo.removeAll()
+        if unread.isEmpty { onlyUnread = false }
+    }
+
+    func undoRead() {
+        guard !missing, !readUndo.isEmpty else { return }
+        var restored = unread
+        for (id, receipt) in readUndo where readThrough[id] == receipt.stamp {
+            let key = Self.digest(id.uuidString)
+            guard reminders[key] == nil,
+                  sessions.contains(where: { $0.id == id && $0.date == receipt.stamp && $0.state == .completed }) else { continue }
+            readThrough.removeValue(forKey: id)
+            restored[id] = receipt.stamp
+            if let reminder = receipt.reminder { reminders[key] = reminder }
+            else { inbox.unread[key] = receipt.stamp }
         }
+        saveReminders()
+        saveInbox()
+        unread = restored
+        dismissReadUndo()
+    }
+
+    private func markRead(_ receipts: [UUID: Date]) {
+        var remaining = unread
+        let before = reminders.count
+        for (id, stamp) in receipts {
+            let key = Self.digest(id.uuidString)
+            if reminders[key]?.stamp == stamp { reminders.removeValue(forKey: key) }
+            inbox.unread.removeValue(forKey: key)
+            readThrough[id] = stamp
+            remaining.removeValue(forKey: id)
+        }
+        if before != reminders.count { saveReminders() }
+        saveInbox()
+        unread = remaining
+        if unread.isEmpty && readUndo.isEmpty { onlyUnread = false }
+    }
+
+    func acknowledge(_ item: OrbitSession) {
+        guard unread[item.id] == item.date else { return }
+        markRead([item.id: item.date])
     }
 
     func preview(_ item: OrbitSession) {

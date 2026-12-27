@@ -394,14 +394,20 @@ struct IslandView: View {
         .font(.system(size: 13))
     }
 
-    private var sessions: some View {
-        let hits = model.filtered
-        return VStack(spacing: 8) {
+    private var searchPrompt: String {
+        if model.onlyLater { return "在稍后提醒中搜索" }
+        if model.onlyUnread { return "在未读中搜索" }
+        return model.onlyFavorites ? "在收藏中搜索" : "搜索会话或项目"
+    }
+
+    private var sessionToolbar: some View {
+        let snapshot = model.visibleUnread
+        return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(dim)
-                TextField(model.onlyLater ? "在稍后提醒中搜索" : model.onlyUnread ? "在新结果中搜索" : "搜索会话或项目", text: $model.query)
+                TextField(searchPrompt, text: $model.query)
                     .textFieldStyle(.plain)
-                    .onSubmit { if let first = hits.first { model.preview(first) } }
+                    .onSubmit { if let first = model.filtered.first { model.preview(first) } }
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundStyle(dim).accessibilityLabel("清空搜索")
@@ -414,25 +420,67 @@ struct IslandView: View {
                     }.help(model.onlyLater ? "显示全部会话" : "只看稍后提醒")
                         .accessibilityLabel(model.onlyLater ? "显示全部会话" : "稍后提醒 \(model.later.count) 条")
                 }
-                if !model.unread.isEmpty {
+                if !model.unread.isEmpty || model.onlyUnread {
                     Button { model.onlyLater = false; model.onlyUnread.toggle() } label: {
                         Image(systemName: model.onlyUnread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                             .foregroundStyle(model.onlyUnread ? sky : dim).frame(width: 20, height: 24)
-                    }.help(model.onlyUnread ? "显示全部会话" : "只看新结果")
-                        .accessibilityLabel(model.onlyUnread ? "显示全部会话" : "只看新结果")
+                    }.help(model.onlyUnread ? "取消未读筛选" : "只看未读")
+                        .accessibilityLabel(model.onlyUnread ? "取消未读筛选" : "只看未读")
                 }
+                Button { model.onlyFavorites.toggle() } label: {
+                    Image(systemName: model.onlyFavorites ? "star.fill" : "star")
+                        .foregroundStyle(model.onlyFavorites ? sky : dim).frame(width: 24, height: 26)
+                        .contentShape(Rectangle())
+                }.help(model.onlyFavorites ? "取消收藏筛选" : "只看收藏")
+                    .accessibilityLabel(model.onlyFavorites ? "取消收藏筛选" : "只看收藏")
                 Button { model.refresh() } label: {
                     Image(systemName: "arrow.clockwise").foregroundStyle(sky).frame(width: 20, height: 24)
                 }.disabled(model.refreshing).help("刷新会话").accessibilityLabel("刷新会话")
             }
             .padding(.horizontal, 11).frame(height: 34)
             .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+            if model.undoCount > 0 {
+                HStack(spacing: 0) {
+                    Button { model.undoRead() } label: {
+                        Label("撤销 \(model.undoCount)", systemImage: "arrow.uturn.backward")
+                            .frame(width: 72, height: 34).contentShape(Rectangle())
+                    }.disabled(model.missing).accessibilityLabel("恢复 \(model.undoCount) 条未读")
+                    Button { model.dismissReadUndo() } label: {
+                        Image(systemName: "xmark").font(.system(size: 10))
+                            .frame(width: 26, height: 34).contentShape(Rectangle())
+                    }.accessibilityLabel("保留已读并关闭撤销")
+                }.font(.system(size: 12, weight: .medium)).foregroundStyle(sky)
+                    .background(sky.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+            } else if !snapshot.isEmpty {
+                Button { model.markVisibleRead(snapshot) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle")
+                        Text("标为已读 \(snapshot.count)")
+                    }.font(.system(size: 12, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(sky).frame(width: 98, height: 34)
+                        .background(sky.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                }.disabled(model.opening != nil)
+                    .help("将当前筛选中的 \(snapshot.count) 条未读标为已读")
+                    .accessibilityLabel("将当前筛选中的 \(snapshot.count) 条未读标为已读")
+            }
+        }
+    }
+
+    private var sessions: some View {
+        let hits = model.filtered
+        return VStack(spacing: 8) {
+            sessionToolbar
             if hits.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 26)).foregroundStyle(sky)
+                    Image(systemName: model.onlyUnread ? "checkmark.circle" : model.onlyFavorites ? "star" : "bubble.left.and.bubble.right")
+                        .font(.system(size: 26)).foregroundStyle(sky)
                     Text(model.refreshing ? "正在读取" : model.missing ? "找不到本地 Codex 记录" :
+                            model.onlyUnread ? "当前范围没有未读" : model.onlyFavorites ? "没有匹配的收藏" :
                             model.query.isEmpty ? "近七天暂无会话" : "没有匹配的会话").font(.headline)
                     Text(model.missing ? "检查 CODEX_HOME，或先启动一次 Codex" :
+                            model.onlyFavorites ? "点搜索框旁的星标可退出收藏筛选" :
+                            model.onlyUnread ? "点筛选图标可返回列表" :
                             model.query.isEmpty ? "可以先用暂存和专注" : "试试更短的关键词")
                         .font(.caption).foregroundStyle(dim)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -446,6 +494,7 @@ struct IslandView: View {
                                 SessionRow(item: item, fresh: model.unread[item.id] == item.date,
                                            due: model.isDue(item.id), deadline: model.later[item.id],
                                            reschedule: { model.changingDelay = item }, cancel: { model.remind(item, minutes: nil) },
+                                           favorite: model.favorites.contains(item.id), toggleFavorite: { model.toggleFavorite(item.id) },
                                            opening: model.opening == item.id,
                                            primary: { model.preview(item) }, open: { model.visit(item) })
                             }
@@ -479,6 +528,7 @@ struct IslandView: View {
                     .accessibilityLabel("返回会话")
                 Text(item.title).font(.headline).lineLimit(1)
                 Spacer()
+                StarButton(active: model.favorites.contains(item.id)) { model.toggleFavorite(item.id) }
                 Button("复制") {
                     let board = NSPasteboard.general
                     board.clearContents()
@@ -588,6 +638,20 @@ struct IslandView: View {
     }
 }
 
+private struct StarButton: View {
+    let active: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: active ? "star.fill" : "star")
+                .font(.system(size: 13)).foregroundStyle(active ? sky : dim)
+                .frame(width: 24, height: 28).contentShape(Rectangle())
+        }.help(active ? "取消收藏" : "收藏会话")
+            .accessibilityLabel(active ? "取消收藏" : "收藏会话")
+    }
+}
+
 private struct SessionRow: View {
     let item: OrbitSession
     let fresh: Bool
@@ -595,6 +659,8 @@ private struct SessionRow: View {
     let deadline: Date?
     let reschedule: () -> Void
     let cancel: () -> Void
+    let favorite: Bool
+    let toggleFavorite: () -> Void
     let opening: Bool
     let primary: () -> Void
     let open: () -> Void
@@ -639,6 +705,7 @@ private struct SessionRow: View {
                     }.help("取消提醒").accessibilityLabel("取消 \(deadline, style: .time) 提醒")
                 }.font(.system(size: 11)).foregroundStyle(sky).background(sky.opacity(0.1), in: Capsule())
             }
+            StarButton(active: favorite, toggle: toggleFavorite)
             Button(action: open) {
                 Group {
                     if opening { ProgressView().controlSize(.small) }

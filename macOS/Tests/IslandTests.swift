@@ -231,6 +231,8 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     }
     func refresh(_ records: [OrbitSession]?) { model.apply(records, since: baseline) }
     refresh(items)
+    precondition(model.unread == [items[1].id: items[1].date] && model.notice == nil)
+    model.acknowledge(items[1])
     precondition(model.notice == nil && model.unread.isEmpty)
     reel = MotionPreview()
     wait(0.32)
@@ -448,7 +450,7 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     try capture("later")
     precondition(model.open && model.onlyLater && model.filtered.count == 2)
     let firstLater = model.filtered[0]
-    sendPointer(window, x: window.frame.width - 130, from: attached.barHeight + 114)
+    sendPointer(window, x: window.frame.width - 156, from: attached.barHeight + 114)
     try capture("reschedule")
     precondition(model.changingDelay == firstLater && model.reading == nil)
     let scheduledAt = Date()
@@ -562,8 +564,11 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     print("PASS simultaneous focus and snooze deadlines deliver in order")
     let reopened = OrbitModel(layout: attached, home: home, defaults: store)
     reopened.apply([plan, updated], since: end, at: end)
-    precondition(reopened.unread == [plan.id: plan.date] && reopened.notice == nil)
+    precondition(reopened.unread == [plan.id: plan.date, updated.id: updated.date] && reopened.notice == nil)
+    precondition(reopened.isDue(plan.id) && !reopened.isDue(updated.id))
     reopened.preview(plan)
+    precondition(reopened.unread == [updated.id: updated.date])
+    reopened.acknowledge(updated)
     precondition(store.persistentDomain(forName: suite)?.isEmpty != false)
     reopened.remind(plan, minutes: 10, at: start)
     reopened.alertsEnabled = false
@@ -604,6 +609,88 @@ func runIslandTests(_ attached: IslandLayout, _ floating: IslandLayout) throws {
     revisions.readNext()
     precondition(revisions.reading == replacementReply && revisions.unread.isEmpty)
     print("PASS undo restores due receipts and skips changed replies, edited times and stale history")
+
+    let inboxItems = [completed("山顶观星 · 拍摄时间"), completed("山顶观星 · 返程路线"),
+                      completed("山顶观星 · 物资清单"), completed("周末书展 · 排班")]
+    model.show(.sessions)
+    refresh(inboxItems)
+    wait(0.55)
+    for row in 0..<2 {
+        sendPointer(window, x: window.frame.width - 73, from: attached.barHeight + 114 + CGFloat(row * 54))
+        wait(0.15)
+    }
+    precondition(model.favorites == Set(inboxItems.prefix(2).map(\.id)) && model.unread.count == 4)
+    try capture("inbox")
+    let unfiltered = model.visibleUnread
+    sendPointer(window, x: window.frame.width - 175, from: attached.barHeight + 63)
+    wait(0.20)
+    precondition(model.onlyFavorites && model.filtered == Array(inboxItems.prefix(2)))
+    model.markVisibleRead(unfiltered)
+    precondition(model.unread == unfiltered && model.undoCount == 0)
+    model.query = "山顶"
+    try capture("favorites")
+    sendPointer(window, x: window.frame.width - 67, from: attached.barHeight + 63)
+    try capture("read-undo")
+    precondition(model.undoCount == 2 && model.unread == [inboxItems[2].id: inboxItems[2].date,
+                                                        inboxItems[3].id: inboxItems[3].date])
+    sendPointer(window, x: window.frame.width - 80, from: attached.barHeight + 63)
+    wait(0.15)
+    precondition(model.undoCount == 0 && model.unread == unfiltered && model.query == "山顶")
+    model.query = "返程"
+    model.onlyUnread = true
+    precondition(model.visibleUnread.count == 1)
+    model.markVisibleRead(model.visibleUnread)
+    precondition(model.filtered.isEmpty && model.unread.count == 3 && model.onlyUnread)
+    model.undoRead()
+    precondition(model.filtered == [inboxItems[1]] && model.unread == unfiltered)
+    model.close()
+    print("PASS native favorites, scoped mark read, stale click guard and undo")
+
+    let scope = home.appendingPathComponent("inbox")
+    let originalInbox = OrbitModel(layout: attached, home: scope, defaults: store)
+    originalInbox.apply(inboxItems, since: baseline)
+    originalInbox.toggleFavorite(inboxItems[0].id)
+    originalInbox.remind(inboxItems[1], minutes: 10, at: start)
+    originalInbox.remind(inboxItems[2], minutes: 30, at: start)
+    originalInbox.tick(at: end)
+    let metadata = store.persistentDomain(forName: suite)!
+    var decoded = metadata.keys.joined()
+    for data in metadata.values {
+        decoded += String(describing: try PropertyListSerialization.propertyList(from: data as! Data, format: nil))
+    }
+    for value in [scope.path, inboxItems[0].title, inboxItems[0].project, inboxItems[0].reply!] + inboxItems.map({ $0.id.uuidString }) {
+        precondition(!decoded.contains(value))
+    }
+    let nextLaunch = OrbitModel(layout: attached, home: scope, defaults: store)
+    let otherHome = OrbitModel(layout: attached, home: scope.appendingPathComponent("other"), defaults: store)
+    otherHome.apply(inboxItems, since: end, at: end)
+    precondition(otherHome.unread.isEmpty && otherHome.favorites.isEmpty && otherHome.later.isEmpty)
+    nextLaunch.apply(nil, since: end, at: end)
+    nextLaunch.apply(inboxItems, since: end, at: end)
+    precondition(nextLaunch.unread.count == 3 && nextLaunch.notice == nil && nextLaunch.favorites == [inboxItems[0].id])
+    precondition(nextLaunch.isDue(inboxItems[1].id) && nextLaunch.later[inboxItems[2].id] != nil)
+    nextLaunch.show(.sessions)
+    nextLaunch.query = "山顶"
+    nextLaunch.markVisibleRead(nextLaunch.visibleUnread)
+    precondition(nextLaunch.unread == [inboxItems[3].id: inboxItems[3].date] && nextLaunch.undoCount == 2)
+    let newRound = OrbitSession(id: inboxItems[0].id, title: "新一轮", project: "星空计划",
+                                date: end.addingTimeInterval(1), state: .completed, reply: "新的结果")
+    let revised = [newRound] + inboxItems.dropFirst()
+    nextLaunch.apply(revised, since: end, at: newRound.date)
+    precondition(nextLaunch.undoCount == 1 && nextLaunch.favorites == [newRound.id])
+    nextLaunch.undoRead()
+    precondition(nextLaunch.unread[newRound.id] == newRound.date && nextLaunch.isDue(inboxItems[1].id))
+    let verified = OrbitModel(layout: attached, home: scope, defaults: store)
+    verified.apply(revised, since: newRound.date, at: newRound.date)
+    precondition(verified.unread == nextLaunch.unread && verified.later == nextLaunch.later && verified.notice == nil)
+    verified.toggleFavorite(newRound.id)
+    verified.show(.sessions)
+    verified.markVisibleRead(verified.visibleUnread)
+    verified.dismissReadUndo()
+    let cleared = OrbitModel(layout: attached, home: scope, defaults: store)
+    cleared.apply(revised, since: newRound.date, at: newRound.date)
+    precondition(cleared.unread.isEmpty && cleared.favorites.isEmpty && cleared.later.count == 1)
+    print("PASS private inbox restore, directory isolation, due receipts and new round protection")
 }
 
 // App-local events exercise the SwiftUI button and its competing drag gesture.
