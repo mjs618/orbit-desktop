@@ -91,10 +91,16 @@ struct SessionReader {
     }
 
     private func openFile(_ url: URL) throws -> FileHandle {
-        guard url.resolvingSymlinksInPath().path == url.path,
-              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-        else { throw CocoaError(.fileReadNoPermission) }
-        return try FileHandle(forReadingFrom: url)
+        // Directory enumeration may return an equivalent path with a different prefix.
+        // Reject links at open time and check the actual descriptor, not its spelling.
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            close(fd)
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
     private func metadata(_ file: FileHandle) throws -> Object? {
