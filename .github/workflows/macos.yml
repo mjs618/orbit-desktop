@@ -17,6 +17,10 @@ jobs:
           persist-credentials: false
       - name: Native checks with synthetic data
         run: bash macOS/test.sh
+      - name: Test local session handoff to the signed desktop client
+        env:
+          ORBIT_RUNNER: ${{ runner.environment }}
+        run: bash macOS/client-test.sh
       - name: Build, verify and launch the universal app
         if: success() || failure()
         run: bash macOS/build.sh

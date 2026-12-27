@@ -38,6 +38,11 @@ struct Checks {
             }
         }
         print("PASS camera clearance and external screen")
+        if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--client" {
+            try runClientTests(layout, root: URL(fileURLWithPath: CommandLine.arguments[2]),
+                               app: URL(fileURLWithPath: CommandLine.arguments[3]))
+            return
+        }
         try runShelfTests()
         print("PASS file staging and isolated pasteboard")
         try runIslandTests(layout, island)

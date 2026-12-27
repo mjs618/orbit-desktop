@@ -31,4 +31,6 @@ Orbit-Drop*.md
 !/macOS/Info.plist
 !/macOS/build.sh
 !/macOS/test.sh
+!/macOS/client-test.sh
+!/macOS/Tests/SessionFixture.py
 !/.github/workflows/macos.yml

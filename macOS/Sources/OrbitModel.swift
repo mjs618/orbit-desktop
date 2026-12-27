@@ -63,6 +63,8 @@ final class OrbitModel: ObservableObject {
     @Published var sessions = [OrbitSession]()
     @Published var missing = false
     @Published var refreshing = false
+    @Published private(set) var opening: UUID?
+    private var navigation = 0
     @Published var unread: [UUID: Date] = [:]
     @Published var message = ""
     @Published var clock = FocusClock()
@@ -135,6 +137,7 @@ final class OrbitModel: ObservableObject {
     }
 
     func show(_ page: SectionTab? = nil) {
+        navigation &+= 1
         if !open { clearDetail() }
         dropping = false
         if let page {
@@ -146,6 +149,7 @@ final class OrbitModel: ObservableObject {
     }
 
     func close() {
+        navigation &+= 1
         dropping = false
         move(to: .compact)
     }
@@ -212,14 +216,21 @@ final class OrbitModel: ObservableObject {
     }
 
     func visit(_ item: OrbitSession) {
-        guard let url = URL(string: "codex://threads/" + item.id.uuidString.lowercased()),
-              NSWorkspace.shared.urlForApplication(toOpen: url) != nil,
-              NSWorkspace.shared.open(url) else {
-            tell("无法打开会话，请检查 Codex 客户端")
-            return
+        guard opening == nil else { return }
+        let page = navigation
+        let detail = reading
+        opening = item.id
+        Task {
+            let sent = await ThreadLink.open(item.id, home: reader.home)
+            opening = nil
+            let unchanged = navigation == page && reading == detail
+            guard sent else {
+                if unchanged { tell("未能打开会话，请检查官方 Codex 客户端") }
+                return
+            }
+            acknowledge(item)
+            if unchanged && !pinned && unread[item.id] == nil { close() }
         }
-        acknowledge(item)
-        if !pinned { close() }
     }
 
     func accept(_ providers: [NSItemProvider]) -> Bool {
