@@ -316,9 +316,21 @@
         <Button Name="StarTab" Style="{StaticResource Tab}" ToolTip="收藏的会话"/>
         <Button Name="LaterTab" Style="{StaticResource Tab}" ToolTip="已安排的回看提醒"/>
       </UniformGrid>
-      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Name="SessionScroll">
-        <StackPanel Name="SessionRows"/>
-      </ScrollViewer>
+      <DockPanel Grid.Row="2">
+        <DockPanel Name="QueueBar" DockPanel.Dock="Top" Margin="3,0,3,8" LastChildFill="False" Visibility="Collapsed">
+          <Button Name="StartReading" Style="{StaticResource Primary}" Padding="12,0" ToolTip="按列表顺序阅读筛选中的未读回复，逐条确认已读">
+            <StackPanel Orientation="Horizontal">
+              <Path Data="M1,1 L9,6 1,11 Z" Fill="#112D43" VerticalAlignment="Center" Margin="0,0,7,0"/>
+              <TextBlock Text="连续阅读" Foreground="#112D43"/>
+              <TextBlock Name="QueueCount" Foreground="#184560" Margin="10,0,0,0" Typography.NumeralAlignment="Tabular"/>
+            </StackPanel>
+          </Button>
+          <Button Name="Seen" DockPanel.Dock="Right" Foreground="#B3D6EE" FontSize="12.5" Padding="10,0" Height="34" Visibility="Collapsed"/>
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Name="SessionScroll">
+          <StackPanel Name="SessionRows"/>
+        </ScrollViewer>
+      </DockPanel>
       <StackPanel Grid.Row="2" Name="ClearSky" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,30">
         <Control Template="{StaticResource Planet}" Width="94" Height="70" Focusable="False"/>
         <TextBlock Name="ClearTitle" FontWeight="SemiBold" FontSize="16" Margin="0,10,0,12" HorizontalAlignment="Center"/>
@@ -368,7 +380,7 @@
               <TextBlock FontSize="12" Text="后台跟进"/>
             </StackPanel>
           </Button>
-          <Button Name="Seen" DockPanel.Dock="Right" Foreground="#9AD9FF" FontSize="12" Padding="7,6" Content="全部标为已读" VerticalAlignment="Center" Visibility="Collapsed"/>
+          <Button Name="UndoSeen" DockPanel.Dock="Right" Foreground="#99E5FF" Background="#254663" FontSize="12" Padding="10,0" Margin="4,0" ToolTip="撤销上次手动标为已读，不受当前筛选限制   Ctrl + Z" Visibility="Collapsed"/>
           <TextBlock Name="Scope" Foreground="{StaticResource Muted}" FontSize="12"/>
         </DockPanel>
       </Border>
@@ -376,9 +388,16 @@
     <Grid Name="ReplyPanel" Grid.Row="2" Visibility="Collapsed" Margin="4,4,4,3">
       <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="50"/></Grid.RowDefinitions>
       <DockPanel>
-        <Button Name="ReplyBack" Style="{StaticResource Symbol}" Content="&#xE72B;" ToolTip="返回会话  Esc" AutomationProperties.Name="返回会话"/>
-        <Button Name="ReplyNext" DockPanel.Dock="Right" Style="{StaticResource Action}" Content="下一条未读" Height="32" Padding="11,0"
+        <Button Name="ReplyBack" Style="{StaticResource Symbol}" Content="&#xE8FD;" ToolTip="返回会话  Esc" AutomationProperties.Name="返回会话"/>
+        <Button Name="ReplyNext" DockPanel.Dock="Right" Style="{StaticResource Action}" Content="下一条未读" Height="32" Padding="10,0"
                 Visibility="Collapsed" Margin="6,0,0,0" ToolTip="预览当前筛选中的下一条未读回复"/>
+        <Border DockPanel.Dock="Right" Background="#1C60A9E1" CornerRadius="10" VerticalAlignment="Center">
+          <StackPanel Name="TrailBar" Orientation="Horizontal" Visibility="Collapsed">
+            <Button Name="ReplyPrev" Style="{StaticResource Symbol}" Content="&#xE76B;" Width="29" ToolTip="上一条   Alt + ←" AutomationProperties.Name="上一条已查看的回复"/>
+            <TextBlock Name="TrailCount" FontSize="12" Foreground="#C7E4FB" Typography.NumeralAlignment="Tabular" ToolTip="本次阅读记录"/>
+            <Button Name="ReplyForward" Style="{StaticResource Symbol}" Content="&#xE76C;" Width="29" ToolTip="前进   Alt + →" AutomationProperties.Name="前进到已查看的回复"/>
+          </StackPanel>
+        </Border>
         <StackPanel Margin="7,0,4,0" VerticalAlignment="Center">
           <TextBlock Name="ReplyName" FontWeight="SemiBold" FontSize="15"/>
           <DockPanel Margin="0,3,0,0">

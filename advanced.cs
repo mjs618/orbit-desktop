@@ -302,6 +302,11 @@ partial class Probe
             await Click("ReplyNext");
             await Wait(()=>Get<TextBox>("ReplyText").Text.Contains("独立样本"),"next opens new round");
             Check(!minutes.IsVisible && minutes.Text=="" && Get<TextBlock>("RemindName").Text=="","switch drops unsaved reminder");
+            await Click("ReplyPrev");
+            await Wait(()=>Get<Button>("ReplyForward").IsEnabled && !Get<Button>("ReplyCopy").IsVisible &&
+                Get<TextBox>("ReplyText").Text.Contains("已更新"),"changed file cannot substitute a new round for an earlier reply");
+            await Click("ReplyForward");
+            await Wait(()=>Get<Button>("ReplyCopy").IsVisible && Get<TextBox>("ReplyText").Text.Contains("独立样本"),"recover from unavailable history");
             await Click("ReplyStar"); await Click("ReplyBack");
             Check(Rows("SessionRows").Length==0,"unstar removes from filtered list");
             await Click("PendingTab");
@@ -403,9 +408,16 @@ partial class Probe
             Record(dir,"第二个任务",DateTimeOffset.Now,"task_complete");
             await Wait(()=>Get<Button>("ReplyNext").IsVisible,"unread arrives while finding");
             Check(input.Text=="时间" && body.SelectedText=="时间","live updates preserve query");
+            body.ScrollToEnd();
+            await Wait(()=>body.VerticalOffset>0,"long reply scrolled before leaving");
+            double returnOffset=body.VerticalOffset;
             await Click("ReplyNext");
             await Wait(()=>body.Text.Contains("独立样本"),"switch to next reply");
             Check(input.Text=="" && !input.IsVisible && !input.CanUndo && body.SelectionLength==0 && count.Text=="","next reply drops previous query and highlights");
+            Check((bool)Call("ReaderKey",Key.Left,ModifierKeys.Alt),"Alt Left returns through reading history");
+            await Wait(()=>body.Text.Length>16000 && Math.Abs(returnOffset-body.VerticalOffset)<2,"restore previous long reply reading position");
+            Check((bool)Call("ReaderKey",Key.Right,ModifierKeys.Alt),"Alt Right advances through reading history");
+            await Wait(()=>body.Text.Contains("独立样本") && body.VerticalOffset==0,"restore next short reply at top");
             await Click("ReplyFind");input.Text="独立";await Click("Fold");
             Check(input.Text=="" && !input.CanUndo && body.Text=="" && Get<TextBlock>("ReplyName").Text=="","fold clears search and preview");
             Check(Bar()==bar,"reading taskbar unchanged");

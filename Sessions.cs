@@ -97,6 +97,14 @@ namespace Orbit
             Txt("SessionHint").Visibility=ShowIf(!search);
             var items=VisibleItems().ToList();
             int count=items.Count(NewResult);
+            int queue=items.Count(ReadableUnread);
+            UI<DockPanel>("QueueBar").Visibility=ShowIf(count>0);
+            Btn("StartReading").Visibility=ShowIf(queue>0);
+            Txt("QueueCount").Text=queue.ToString();
+            AutomationProperties.SetName(Btn("StartReading"),"连续阅读 "+queue+" 条未读回复");
+            PruneReadMarks();
+            Btn("UndoSeen").Visibility=ShowIf(undoSeen.Count>0);
+            Btn("UndoSeen").Content="撤销已读  "+undoSeen.Count;
             Btn("Seen").Visibility=ShowIf(count>0);
             Btn("Seen").Content="标为已读  "+count;
             Btn("Seen").ToolTip="标记当前筛选下的所有未读结果";
@@ -174,8 +182,8 @@ namespace Orbit
                     var clock=SessionAction(line,"\uE823",name,scheduled ? "修改提醒" : "稍后提醒",()=>ShowReminder(s),true);
                     clock.Foreground=Ink(scheduled ? "#89DFFF" : "#9BACBE");
                 }
-                if (fresh && !ready) SessionAction(line,"标已读",name,"标为已读",()=>{ Acknowledge(new[]{s}); UpdateInbox(); }).Background=Brushes.Transparent;
-                if (CanPreview(s)) AddPreview(line,s,name,fresh && !ready);
+                if (fresh && !ready) SessionAction(line,"标已读",name,"标为已读",()=>MarkSeen(new[]{s})).Background=Brushes.Transparent;
+                if (CanPreview(s)) AddPreview(line,s,name,false);
             }
             var label=new StackPanel { VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(valid ? 0 : 38,0,6,0) };
             var heading=TextLabel(name,14,"#F0F6FF");

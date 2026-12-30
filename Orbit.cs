@@ -22,7 +22,7 @@ using Forms = System.Windows.Forms;
 using ShapePath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Orbit 桌面助手")]
-[assembly: AssemblyVersion("0.8.5.0")]
+[assembly: AssemblyVersion("0.8.6.0")]
 namespace Orbit
 {
     sealed partial class Assistant : Window
@@ -135,8 +135,12 @@ namespace Orbit
             query.TextChanged += delegate { if (!compact && page==1 && reply==null) Filter(); };
             query.PreviewKeyDown += (s,e) => { if (SearchKey(e.Key,Keyboard.Modifiers)) e.Handled=true; };
             PreviewKeyDown += (s,e) => {
-                if (reply!=null && !menu.IsOpen && !dialog && ReaderKey(e.Key,Keyboard.Modifiers)) {
+                if (reply!=null && !menu.IsOpen && !dialog && ReaderKey(e.Key==Key.System ? e.SystemKey : e.Key,Keyboard.Modifiers)) {
                     e.Handled=true; return;
+                }
+                if (page==3 && Btn("UndoSeen").IsVisible && !dialog && !menu.IsOpen && reminder==null &&
+                    !(Keyboard.FocusedElement is TextBox) && e.Key==Key.Z && Keyboard.Modifiers==ModifierKeys.Control) {
+                    RestoreUnread(); e.Handled=true; return;
                 }
                 if (!compact && page==4 && editing && e.Key==Key.S && Keyboard.Modifiers==ModifierKeys.Control && !dialog && !menu.IsOpen) {
                     Commit(false); e.Handled=true;

@@ -24,6 +24,13 @@ namespace Orbit
         SnippetStore store;
         Snippet draft;
         SessionItem reply;
+        sealed class Reading {
+            public SessionItem Item;
+            public double Offset;
+        }
+        readonly List<Reading> trail=new List<Reading>();
+        int trailIndex;
+        bool reading;
         string pending;
         bool editing, loadedText;
         readonly List<int> matches=new List<int>();
@@ -43,11 +50,9 @@ namespace Orbit
             Box("TextTitle").TextChanged+=delegate { EditorStatus(); };
             Box("TextContent").TextChanged+=delegate { EditorStatus(); };
             Btn("ReplyVisit").Click+=delegate { if (reply!=null) Visit(reply); };
-            Btn("ReplyNext").Click+=delegate {
-                var next=NextUnreadReply();
-                if (next!=null) PreviewReply(next,NameOf(next));
-                else RefreshNextReply();
-            };
+            Btn("ReplyNext").Click+=delegate { OpenUnread(); };
+            Btn("ReplyPrev").Click+=delegate { MoveReply(-1); };
+            Btn("ReplyForward").Click+=delegate { MoveReply(1); };
             Btn("ReplyBack").Click+=delegate { CloseReply(true); };
             Btn("ReplyStar").Click+=delegate { ToggleStar(reply,Txt("ReplyName").Text); };
             Btn("ReplyRemind").Click+=delegate { ShowReminder(reply); };
@@ -118,7 +123,10 @@ namespace Orbit
         }
         bool ReaderKey(Key key,ModifierKeys modifiers)
         {
-            if (reminder!=null || !UI<Grid>("ReadTools").IsVisible) return false;
+            if (reminder!=null) return false;
+            if (modifiers==ModifierKeys.Alt && (key==Key.Left || key==Key.Right))
+                return MoveReply(key==Key.Left ? -1 : 1);
+            if (!UI<Grid>("ReadTools").IsVisible) return false;
             bool finding=UI<Border>("FindBar").IsVisible;
             if (key==Key.F && modifiers==ModifierKeys.Control) { StartFind(); return true; }
             if (key==Key.Escape && finding) { EndFind(); Box("ReplyText").Focus(); return true; }
@@ -297,16 +305,41 @@ namespace Orbit
             } catch (InvalidOperationException e) { Notify(e.Message); }
         }
 
-        SessionItem NextUnreadReply()
+        bool ReadableUnread(SessionItem item)
         {
-            if (reply==null || !Btn("ReplyCopy").IsVisible) return null;
+            return NewResult(item) && CanPreview(item) && item.Result.Digest!=null && ThreadLink(item.Id)!=null;
+        }
+        IEnumerable<SessionItem> ReadingQueue()
+        {
             var items=page==1 ? MatchingSessions(SearchMatcher()) : VisibleItems();
-            return items.FirstOrDefault(s=>NewResult(s) && s.Result!=null &&
-                s.Result.Digest!=null && Receipt(s)!=Receipt(reply));
+            var visited=new HashSet<string>(trail.Select(p=>Receipt(p.Item)));
+            return items.Where(s=>ReadableUnread(s) && !visited.Contains(Receipt(s)));
+        }
+        void OpenUnread()
+        {
+            if (reading) return;
+            var next=ReadingQueue().FirstOrDefault();
+            if (next!=null) PreviewReply(next,NameOf(next));
+            else if (reply==null) RenderSessions();
+            else RefreshNextReply();
+        }
+        bool MoveReply(int delta)
+        {
+            int index=trailIndex+delta;
+            if (reading || index<0 || index>=trail.Count) return false;
+            var item=trail[index].Item;
+            PreviewReply(item,NameOf(item),index);
+            return true;
         }
         void RefreshNextReply()
         {
-            Btn("ReplyNext").Visibility=ShowIf(NextUnreadReply()!=null);
+            int remaining=reading ? 0 : ReadingQueue().Count();
+            Btn("ReplyNext").Visibility=ShowIf(remaining>0);
+            Btn("ReplyNext").Content="下一条未读  "+remaining;
+            UI<StackPanel>("TrailBar").Visibility=ShowIf(trail.Count>1);
+            Txt("TrailCount").Text=(trailIndex+1)+" / "+trail.Count;
+            Btn("ReplyPrev").IsEnabled=!reading && trailIndex>0;
+            Btn("ReplyForward").IsEnabled=!reading && trailIndex+1<trail.Count;
         }
         void RefreshReplyActions()
         {
@@ -329,8 +362,19 @@ namespace Orbit
             AutomationProperties.SetName(clock,(string)clock.ToolTip);
             Btn("ReplyDone").Visibility=ShowIf(ready);
         }
-        async void PreviewReply(SessionItem item,string title)
+        async void PreviewReply(SessionItem item,string title,int index=-1)
         {
+            var box=Box("ReplyText");
+            if (reply!=null && Btn("ReplyCopy").IsVisible) trail[trailIndex].Offset=box.VerticalOffset;
+            if (index<0) {
+                // Keep only the locator and scroll position. Revalidate the file on every visit.
+                if (trail.Count==100) trail.RemoveAt(0);
+                index=trail.Count;
+                trail.Add(new Reading { Item=item });
+            }
+            trailIndex=index;
+            var entry=trail[index];
+            reading=true;
             CloseReminder();
             EndFind();
             reply=item;
@@ -342,26 +386,32 @@ namespace Orbit
             string destination=page==1 ? "返回搜索" : "返回会话";
             back.ToolTip=destination+"  Esc";
             AutomationProperties.SetName(back,destination);
-            if (page==1) back.Focus();
+            back.Focus();
             Txt("ReplyName").Text=title;
             Txt("ReplyName").ToolTip=title;
             Txt("ReplyStamp").Text=When(item.Completed.Value)+" 完成";
             Txt("ReadInfo").Text="";
-            var box=Box("ReplyText");
             UI<Grid>("ReadTools").Visibility=Visibility.Collapsed;
             Btn("ReplyNext").Visibility=Btn("ReplySave").Visibility=Btn("ReplyCopy").Visibility=Visibility.Collapsed;
+            RefreshNextReply();
             box.Text="正在读取本轮结果…";
             try {
                 string text=await Task.Run(()=>ResultReader.Read(item));
-                if (reply!=item || closing) return;
+                if (reply!=item || closing || trail[trailIndex]!=entry) return;
+                reading=false;
                 box.Text=text;
-                box.ScrollToHome();
                 UI<Grid>("ReadTools").Visibility=Visibility.Visible;
                 Btn("ReplyCopy").Visibility=Visibility.Visible;
                 SelectionActions();
-                Acknowledge(new[]{item}); UpdateInbox(false);
+                if (NewResult(item)) Acknowledge(new[]{item});
+                UpdateInbox(false);
+                box.UpdateLayout();
+                box.ScrollToVerticalOffset(entry.Offset);
             } catch (InvalidOperationException ex) {
-                if (reply==item && !closing) box.Text=ex.Message;
+                if (reply!=item || closing || trail[trailIndex]!=entry) return;
+                reading=false;
+                box.Text=ex.Message;
+                RefreshNextReply();
             }
         }
         void CloseReply(bool back=false)
@@ -370,6 +420,10 @@ namespace Orbit
             string id=reply.Id;
             CloseReminder();
             reply=null;
+            reading=false;
+            trail.Clear();
+            trailIndex=0;
+            UI<StackPanel>("TrailBar").Visibility=Visibility.Collapsed;
             EndFind();
             UI<Grid>("ReadTools").Visibility=Visibility.Collapsed;
             Txt("ReadInfo").Text="";

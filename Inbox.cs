@@ -19,6 +19,11 @@ namespace Orbit
         readonly DateTime started=DateTime.UtcNow;
         readonly DispatcherTimer alarm=new DispatcherTimer();
         readonly HashSet<string> missingIds=new HashSet<string>();
+        sealed class ReadMark {
+            public string Id,Anonymous;
+            public DateTime Before,Applied;
+        }
+        readonly List<ReadMark> undoSeen=new List<ReadMark>();
         readonly List<SessionItem> catalog=new List<SessionItem>();
         MeterInfo archive=new MeterInfo();
         SessionStore inboxStore;
@@ -67,10 +72,9 @@ namespace Orbit
             };
             Btn("ClearSessions").Click+=delegate { Box("SessionQuery").Clear(); Box("SessionQuery").Focus(); };
             Box("SessionQuery").TextChanged+=delegate { if (page==3 && reply==null) { CloseReminder(); ResetList(); } };
-            Btn("Seen").Click+=delegate {
-                var items=VisibleItems().Where(NewResult).ToList();
-                if (items.Count>0) { Acknowledge(items); UpdateInbox(); }
-            };
+            Btn("StartReading").Click+=delegate { OpenUnread(); };
+            Btn("Seen").Click+=delegate { MarkSeen(VisibleItems()); };
+            Btn("UndoSeen").Click+=delegate { RestoreUnread(); };
             Btn("RemindClose").Click+=delegate { CloseReminder(); };
             Btn("RemindSoon").Click+=delegate { SetReminder(DateTime.UtcNow.AddMinutes(10)); };
             Btn("RemindHour").Click+=delegate { SetReminder(DateTime.UtcNow.AddHours(1)); };
@@ -160,6 +164,8 @@ namespace Orbit
         {
             var home=Meter.Home();
             if (inboxHome==home) return;
+            CloseReply(true);
+            undoSeen.Clear();
             inboxHome=home;
             archive=new MeterInfo();
             lastHistory=DateTime.MinValue;
@@ -196,6 +202,7 @@ namespace Orbit
                 if (inboxStore!=null) inboxStore.Save(next);
                 else if (storeError!=null) Notify("本次修改仅在运行期间有效，原文件已保留");
                 inbox=next;
+                storeStale=false;
                 RebuildCatalog();
                 return true;
             } catch (InvalidOperationException e) { storeStale=true; Notify(e.Message); return false; }
@@ -212,12 +219,56 @@ namespace Orbit
         }
         void Acknowledge(IEnumerable<SessionItem> items)
         {
+            RecordRead(items,false);
+        }
+        void MarkSeen(IEnumerable<SessionItem> items)
+        {
+            RecordRead(items,true);
+            UpdateInbox();
+        }
+        void RecordRead(IEnumerable<SessionItem> items,bool manual)
+        {
             var list=items.Where(NewResult).ToArray();
             if (list.Length==0) return;
-            if (ChangeInbox(state=>{
+            var prior=inbox.ReadUtc;
+            if (!ChangeInbox(state=>{
                 foreach (var s in list)
                     if (!String.IsNullOrEmpty(s.Id)) state.ReadUtc[s.Id]=s.Completed.Value.ToUniversalTime();
-            })) foreach (var s in list.Where(t=>String.IsNullOrEmpty(t.Id))) missingIds.Add(Receipt(s));
+            })) return;
+            if (manual) undoSeen.Clear();
+            foreach (var s in list) {
+                bool anonymous=String.IsNullOrEmpty(s.Id);
+                if (anonymous) missingIds.Add(Receipt(s));
+                if (!manual) continue;
+                DateTime before;
+                prior.TryGetValue(s.Id ?? "",out before);
+                undoSeen.Add(new ReadMark { Id=s.Id, Before=before, Applied=s.Completed.Value.ToUniversalTime(),
+                    Anonymous=anonymous ? Receipt(s) : null });
+            }
+        }
+        void PruneReadMarks()
+        {
+            // A later completion can replace a receipt while this panel is open.
+            undoSeen.RemoveAll(mark=>{
+                if (mark.Anonymous!=null) return !missingIds.Contains(mark.Anonymous);
+                DateTime read;
+                return !inbox.ReadUtc.TryGetValue(mark.Id,out read) || read!=mark.Applied;
+            });
+        }
+        void RestoreUnread()
+        {
+            PruneReadMarks();
+            if (undoSeen.Count==0) { RenderSessions(); return; }
+            if (!ChangeInbox(state=>{
+                foreach (var mark in undoSeen.Where(m=>m.Anonymous==null)) {
+                    if (mark.Before==default(DateTime)) state.ReadUtc.Remove(mark.Id);
+                    else state.ReadUtc[mark.Id]=mark.Before;
+                }
+            })) return;
+            foreach (var mark in undoSeen.Where(m=>m.Anonymous!=null)) missingIds.Remove(mark.Anonymous);
+            undoSeen.Clear();
+            UpdateInbox();
+            Notify("已撤销上次标为已读的操作");
         }
         void ToggleStar(SessionItem item,string title)
         {

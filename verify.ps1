@@ -28,6 +28,8 @@ if ($LASTEXITCODE) {throw 'daily workflow failed'}
 if ($LASTEXITCODE) {throw 'reply reading failed'}
 .\Probe.exe review
 if ($LASTEXITCODE) {throw 'in-reader reminders failed'}
+.\Probe.exe queue
+if ($LASTEXITCODE) {throw 'unread queue failed'}
 .\Probe.exe lookup
 if ($LASTEXITCODE) {throw 'search preview failed'}
 .\Probe.exe bundle

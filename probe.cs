@@ -319,6 +319,7 @@ partial class Probe
         if(mode=="glance") await Glance();
         else if(mode=="reading") await Reading();
         else if(mode=="review") await Review();
+        else if(mode=="queue") await Queue();
         else if(mode=="lookup") await Lookup();
         else if(mode=="bundle") await Bundle();
         else if(mode=="background") await Background();

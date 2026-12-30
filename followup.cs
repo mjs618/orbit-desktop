@@ -10,18 +10,111 @@ using System.Windows.Input;
 
 partial class Probe
 {
-    static string Record(string dir,string title,DateTimeOffset at,string status,string id=null)
+    static string Record(string dir,string title,DateTimeOffset at,string status,string id=null,string answer=null)
     {
         id=id ?? Guid.NewGuid().ToString("D");
         string day=Path.Combine(dir,"sessions",at.LocalDateTime.ToString("yyyy/MM/dd"));
         Directory.CreateDirectory(day);
         string file=Path.Combine(day,"rollout-orbit-"+id+".jsonl");
         var start="{\"type\":\"session_meta\",\"payload\":{\"id\":\""+id+"\",\"cwd\":\"D:\\\\demo\\\\项目复盘\",\"source\":\"vscode\"}}\n";
-        string details=status=="task_complete" ? ",\"last_agent_message\":\"这是独立样本的回复。\\n可从收藏或历史会话中重新查看。\"" : "";
+        string details=status=="task_complete" ? ",\"last_agent_message\":\""+(answer ?? "这是独立样本的回复。\\n可从收藏或历史会话中重新查看。")+"\"" : "";
         File.WriteAllText(file,start+"{\"timestamp\":\""+at.UtcDateTime.ToString("O")+"\",\"type\":\"event_msg\",\"payload\":{\"type\":\""+status+"\""+details+"}}\n");
         File.SetLastWriteTimeUtc(file,at.UtcDateTime);
         File.AppendAllText(Path.Combine(dir,"session_index.jsonl"),"{\"id\":\""+id+"\",\"thread_name\":\""+title+"\"}\n");
         return id;
+    }
+    static async Task Queue()
+    {
+        var dir=Environment.GetEnvironmentVariable("CODEX_HOME");
+        var bar=Bar();
+        Func<Button[]> rows=()=>Rows("SessionRows");
+        Func<string,Button> row=id=>rows().Single(r=>Equals(r.Tag,id));
+        Func<string,bool> ready=name=>Get<Button>(name).IsVisible && Get<Button>(name).IsEnabled;
+        Func<string,bool> reading=title=>ready("ReplyCopy") && Get<TextBlock>("ReplyName").Text==title;
+        const string first="周末书展 · 志愿分工", middle="周末书展 · 开幕流程", last="周末书展 · 展位地图";
+        try {
+            Directory.CreateDirectory(Path.Combine(dir,"sessions"));
+            await OpenFixture(dir);
+            await Wait(()=>!(bool)w.GetType().GetField("busy",Hidden).GetValue(w) &&
+                !(bool)w.GetType().GetField("scanning",Hidden).GetValue(w),"initial scans settled before writing ordered samples");
+            var now=DateTimeOffset.Now;
+            var outside=Record(dir,"核对书架尺寸",now.AddMilliseconds(-30),"task_complete");
+            Record(dir,last,now.AddMilliseconds(-20),"task_complete");
+            Record(dir,middle,now.AddMilliseconds(-10),"task_complete",null,
+                "开幕日安排\\n\\n09:00   志愿者集合，检查展位标识\\n09:30   开放入场，发放导览地图\\n10:00   绘本分享，东侧阅读角\\n11:30   旧书交换，中央长桌\\n\\n遇雨时将旧书交换移至一楼大厅，在入口更新指引。");
+            var a=Record(dir,first,now,"task_complete");
+            Call("Refresh");
+            await Click("Activity"); await Click("UnreadTab");
+            await Wait(()=>rows().Length==4 && Get<TextBlock>("SmallCount").Text=="4 条新结果","four unread before filtering");
+            await Wait(()=>rows().Count(r=>AutomationProperties.GetName(r).Contains("周末书展"))==3,"all matching titles indexed");
+            Get<TextBox>("SessionQuery").Text="周末书展";
+            await Wait(()=>rows().Length==3,"three matching unread");
+            Check(Equals(rows()[0].Tag,a),"most recent completion leads the filtered list");
+            await Click("Seen");
+            Check(rows().Length==0 && Get<TextBlock>("SmallCount").Text=="1 条新结果","batch affects only filtered unread");
+            if (w.GetType().Assembly.GetName().Version==new Version(0,8,5,0)) {
+                Check(Get<Button>("UndoSeen")==null && Get<Button>("StartReading")==null,"0.8.5 has no undo or start-reading action");
+                return;
+            }
+            await Click("ClearSessions"); await Click("AllTab");
+            await Click(FindChild(row(a),"收藏")); await Click(FindChild(row(a),"稍后提醒")); await Click("RemindNext");
+            await Wait(()=>ready("UndoSeen") && !Get<Border>("Toast").IsVisible,"read undo remains across tabs and other edits");
+            Snap("restore-read");
+            var inboxPath=Directory.GetFiles(dir,"inbox-*.dat").Single();
+            using (File.Open(inboxPath,FileMode.Open,FileAccess.Read,FileShare.None))
+                await Click("UndoSeen");
+            Check(ready("UndoSeen") && Get<TextBlock>("Message").Text.Contains("无法保存") &&
+                Get<TextBlock>("SmallCount").Text=="1 条新结果","failed undo keeps the same receipts and retry action");
+            await Click("UndoSeen");
+            Check(!ready("UndoSeen") && Get<TextBlock>("SmallCount").Text=="4 条新结果","restore matching receipts once");
+            Check(!Get<TextBlock>("Scope").Text.Contains("保存未完成"),"successful retry clears the error");
+            Check(FindChild(row(a),"取消收藏").IsVisible && FindChild(row(a),"修改提醒").IsVisible,"undo keeps subsequent star and reminder");
+            await Click("UnreadTab"); await Click(FindChild(row(outside),"标为已读"));
+            var extra=Record(dir,"校对海报文案",DateTimeOffset.Now,"task_complete");
+            Call("Refresh");
+            await Wait(()=>rows().Length==4 && rows().Any(r=>Equals(r.Tag,extra)),"new unrelated reply arrives before reading");
+            Get<TextBox>("SessionQuery").Text="周末书展";
+            await Wait(()=>ready("StartReading") && !Get<Border>("Toast").IsVisible && rows().Length==3,"filtered reading available");
+            Snap("queue");
+            w.Height=480; w.UpdateLayout();
+            Check(Get<ScrollViewer>("SessionScroll").ActualHeight>60 && Get<Button>("StartReading").ActualWidth>90 &&
+                Get<Button>("UndoSeen").ActualWidth>65,"short window keeps list and both actions usable");
+            w.Height=632; w.UpdateLayout();
+            await Click("StartReading");
+            await Wait(()=>reading(first) && ready("ReplyNext"),"start reading follows selected filter");
+            await Click("ReplyNext"); await Wait(()=>reading(middle) && ready("ReplyPrev"),"second reply in order");
+            await Click("ReplyNext"); await Wait(()=>reading(last) && !Get<Button>("ReplyNext").IsVisible,"stop at end of filtered results");
+            var saved=File.ReadAllBytes(inboxPath);
+            await Click("ReplyPrev");
+            await Wait(()=>reading(middle) && ready("ReplyForward") && Get<TextBox>("ReplyText").Text.Contains("绘本分享"),"revisit exact middle reply");
+            Snap("trail");
+            await Click("ReplyForward");
+            await Wait(()=>reading(last) && !ready("ReplyForward"),"forward stops at newest visit");
+            Check(File.ReadAllBytes(inboxPath).SequenceEqual(saved),"history traversal does not rewrite read receipts");
+            await Click("ReplyBack");
+            Check(rows().Length==0 && ready("UndoSeen") && Get<TextBox>("SessionQuery").Text=="周末书展","return retains filter and manual undo");
+            await Click("ClearSessions");
+            Check(rows().Length==1 && Equals(rows()[0].Tag,extra),"automatic reading leaves nonmatching item unread");
+            await Click("StarTab"); await Click(FindChild(row(a),"预览"));
+            await Wait(()=>reading(first) && !Get<Button>("ReplyPrev").IsVisible && !Get<Button>("ReplyForward").IsVisible,"returning to the list clears reading history");
+            await Click("ReplyBack"); await Click("UnreadTab");
+            await Click("UndoSeen");
+            Check(rows().Length==2 && rows().Any(r=>Equals(r.Tag,outside)),"undo single read after preview");
+            await Click(FindChild(row(extra),"标为已读"));
+            Check(ready("UndoSeen"),"single read can be undone before exit");
+            w.Close(); w=null;
+            await OpenFixture(dir); await Click("Activity"); await Click("UnreadTab");
+            await Wait(()=>rows().Length==1 && Equals(rows()[0].Tag,outside) && !ready("UndoSeen"),"restored unread survives restart without undo history");
+            await Click(FindChild(row(outside),"标为已读"));
+            Record(dir,"核对书架尺寸",DateTimeOffset.Now,"task_complete",outside);
+            Call("Refresh");
+            await Wait(()=>rows().Length==1 && ready("StartReading"),"new completion in manually marked thread");
+            await Click("StartReading");
+            await Wait(()=>ready("ReplyCopy") && !Get<Button>("ReplyPrev").IsVisible && !Get<Button>("ReplyForward").IsVisible,"fresh reader has no history");
+            await Click("ReplyBack");
+            Check(rows().Length==0 && !ready("UndoSeen"),"newer read supersedes manual undo for that thread");
+            Check(Bar()==bar,"queue preserves taskbar");
+        } finally { if(w!=null) w.Close(); }
     }
     static async Task Continuity()
     {
